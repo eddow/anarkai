@@ -196,8 +196,8 @@ describe('safe trace serialization', () => {
 		}
 	})
 
-	it('warn is the default channel level: warn fires for everyone, log stays gated', () => {
-		expect(traceLevels.vehicle).toBe('warn')
+	it('debug is the dev default channel level: warn fires for everyone, log stays gated', () => {
+		expect(traceLevels.vehicle).toBe('debug')
 		const sink = namedTrace('warn-default', { silent: true, level: 'warn' })
 		traces.warnDefaultProbe = sink
 		const watched = { id: 'watched-default' }
@@ -239,7 +239,7 @@ describe('safe trace serialization', () => {
 	})
 
 	it('watching a subject arms channels to debug so its log is defined', () => {
-		// Default channel level is 'warn'; before any subject is watched the sink is warn-like.
+		// Default channel level is 'debug' in dev; before any subject is watched the sink is warn-like.
 		const sink = namedTrace('vehicle', { silent: true, level: 'warn' })
 		traces.vehicle = sink
 		const watched = { id: 'armed-watched' }
@@ -260,8 +260,8 @@ describe('safe trace serialization', () => {
 			expect(sink.heads).toEqual(['event.armed'])
 
 			unwatch(watched)
-			// Releasing the last watched subject disarms: back to warn.
-			expect(sink.level).toBe('warn')
+			// Releasing the last watched subject disarms: back to the dev default.
+			expect(sink.level).toBe(traceLevels.vehicle)
 			expect(traces.vehicle(watched).log).toBeUndefined()
 		} finally {
 			unwatch(watched)

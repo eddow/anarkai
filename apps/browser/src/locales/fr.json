@@ -63,7 +63,17 @@
 			"vehicleHop": "Saut de ligne fret",
 			"zoneBrowse": "Parcours de zone"
 		},
-		"operates": "Opère"
+		"operates": "Opère",
+		"actionObjects": "Objets",
+		"actionObjectsRoles": {
+			"targetHint": "Lieu visé",
+			"blockerHint": "Qui bloque le passage",
+			"goalHint": "But final",
+			"providerHint": "Fournisseur",
+			"demanderHint": "Demandeur",
+			"sourceHint": "Source",
+			"destinationHint": "Destination"
+		}
 	},
 	"vehicle": {
 		"operator": "Opérateur",

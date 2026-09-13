@@ -46,6 +46,16 @@ const i18nState = {
 				loadOntoVehicle: 'Load onto vehicle',
 			},
 			operates: 'Operates',
+			actionObjects: 'Objects',
+			actionObjectsRoles: {
+				targetHint: 'Wanted place',
+				blockerHint: 'Who is in the way',
+				goalHint: 'End goal',
+				providerHint: 'Provider',
+				demanderHint: 'Demander',
+				sourceHint: 'Source',
+				destinationHint: 'Destination',
+			},
 		},
 		step: {
 			idle: 'Idle',
@@ -93,6 +103,32 @@ vi.mock('@app/lib/i18n', () => ({
 vi.mock('ssh/npcs/steps', () => ({
 	AEvolutionStep: class AEvolutionStep {},
 	ALerpStep: class ALerpStep {},
+	QueueStep: class QueueStep {},
+}))
+
+vi.mock('./action-objects', () => ({
+	resolveActionObjects: (character: {
+		stepExecutor?: { actionObjects?: unknown[] }
+		assignedAlveolus?: { tile?: { title?: string } }
+		game?: { hex?: { getTile?: (coord: unknown) => { title?: string } | undefined } }
+	}) => {
+		const step = character?.stepExecutor as
+			| { actionObjects?: Array<{ role: string; object: unknown }>; target?: unknown }
+			| undefined
+		const out: Array<{ role: string; object: unknown }> = []
+		for (const entry of step?.actionObjects ?? []) {
+			if (entry?.object) out.push({ role: entry.role, object: entry.object })
+		}
+		const target = (step as { target?: unknown } | undefined)?.target
+		if (target) {
+			const tile = character?.game?.hex?.getTile?.(target)
+			if (tile) out.unshift({ role: 'target', object: tile })
+		}
+		if (character?.assignedAlveolus?.tile && !out.some((entry) => entry.role === 'goal')) {
+			out.push({ role: 'goal', object: character.assignedAlveolus.tile })
+		}
+		return out
+	},
 }))
 
 vi.mock('../GoodsList', () => ({
@@ -548,5 +584,87 @@ describe('CharacterProperties', () => {
 
 		expect(container.textContent).toContain('Operates')
 		expect(container.textContent).toContain('wheelbarrow vehicle-1')
+	})
+
+	it('renders one action-objects row with a chip per object and icon tooltips', () => {
+		const targetTile = { title: 'Tile 4, -2' }
+		const blocker = { title: 'Mara' }
+		const goalTile = { title: 'Tile 1, 1' }
+		const character = {
+			title: 'Theo',
+			name: 'Theo',
+			hunger: 0,
+			tiredness: 0,
+			fatigue: 0,
+			stepExecutor: {
+				type: 'idle',
+				description: 'queue',
+				target: { q: 4, r: -2 },
+				actionObjects: [{ role: 'blocker', object: blocker }],
+			},
+			carry: { stock: {} },
+			actionDescription: [],
+			lastPlannerSnapshot: undefined,
+			lastWorkPlannerSnapshot: undefined,
+			assignedAlveolus: { tile: goalTile },
+			game: {
+				hex: {
+					getTile: (coord: { q: number; r: number }) =>
+						coord.q === 4 && coord.r === -2 ? targetTile : undefined,
+				},
+			},
+		}
+
+		stop = latch(container, <CharacterProperties character={character as never} />, {
+			setTitle: vi.fn(),
+		} as never)
+
+		expect(container.textContent).toContain('Objects')
+		const chips = Array.from(
+			container.querySelectorAll('[data-testid^="character-action-object-"]')
+		) as HTMLElement[]
+		expect(chips).toHaveLength(3)
+		expect(chips.map((chip) => chip.getAttribute('data-testid'))).toEqual([
+			'character-action-object-target',
+			'character-action-object-blocker',
+			'character-action-object-goal',
+		])
+		for (const chip of chips) {
+			const icon = chip.querySelector('[title]')
+			expect(icon?.getAttribute('title')).toBeTruthy()
+			expect(icon?.getAttribute('aria-label')).toBe(icon?.getAttribute('title'))
+		}
+		expect(container.textContent).toContain('Tile 4, -2')
+		expect(container.textContent).toContain('Mara')
+		expect(container.textContent).toContain('Tile 1, 1')
+	})
+
+	it('hides the action-objects row when the step has no objects', () => {
+		const character = {
+			title: 'Ida',
+			name: 'Ida',
+			hunger: 0,
+			tiredness: 0,
+			fatigue: 0,
+			stepExecutor: {
+				type: 'idle',
+				description: undefined,
+				actionObjects: [],
+			},
+			carry: { stock: {} },
+			actionDescription: [],
+			lastPlannerSnapshot: undefined,
+			lastWorkPlannerSnapshot: undefined,
+			game: { hex: { getTile: () => undefined } },
+		}
+
+		stop = latch(container, <CharacterProperties character={character as never} />, {
+			setTitle: vi.fn(),
+		} as never)
+
+		expect(container.textContent).not.toContain('Objects')
+		expect(
+			container.querySelectorAll('[data-testid^="character-action-object-"]')
+		).toHaveLength(0)
 	})
 })

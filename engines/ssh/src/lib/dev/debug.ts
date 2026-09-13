@@ -17,7 +17,30 @@ import { isWatched, onWatchChange, unwatch, watch, watchCount } from './watch.ts
 
 export type { TraceSink }
 
-const defaultTraceLevel = 'debug'
+/**
+ * Default trace channel level, resolved once at module load:
+ * `debug` in dev (watch-armed subjects log at full detail), `error` in prod
+ * (silent unless something actually fails). Override with `SSH_TRACE_DEFAULT`.
+ */
+function resolveDefaultTraceLevel(): TraceVerb {
+	const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+		?.env
+	const override = env?.['SSH_TRACE_DEFAULT']
+	if (override === 'log' || override === 'debug' || override === 'warn' || override === 'assert' || override === 'error')
+		return override
+	if (env?.['NODE_ENV'] === 'production') return 'error'
+	try {
+		const metaEnv = (import.meta as unknown as { env?: Record<string, unknown> }).env
+		if (metaEnv?.['PROD'] === true) return 'error'
+		if (metaEnv?.['DEV'] === true) return 'debug'
+		if (typeof metaEnv?.['MODE'] === 'string') return metaEnv['MODE'] === 'production' ? 'error' : 'debug'
+	} catch {
+		// `import.meta.env` is a Vite affordance — absent in plain node. Fall through to dev.
+	}
+	return 'debug'
+}
+
+const defaultTraceLevel: TraceVerb = resolveDefaultTraceLevel()
 /** Default trace channel levels. To disable, delete the key and assign `undefined` to `traceLevels[name]` or call `traces.<entityless>[name]?.setLevel(TraceVerb)`. When a new TraceSink is needed, adding its name here is enough. Attached/hybrid channels are callable (`traces.vehicle(v)`); their backing sink is shared, so `setLevel` via any subject view applies channel-wide. */
 export const traceLevels: Record<string, TraceVerb> = {
 	vehicle: defaultTraceLevel,
@@ -106,9 +129,10 @@ export function defined<T>(value: T | undefined, message = 'Value is defined'): 
  * `assert` is fatal: when enabled it records the failure row and throws
  * `AssertionError`; when disabled the method is `undefined` and `?.` skips
  * evaluating the condition entirely (use `error` + explicit throw for checks
- * that must fire regardless of level). All default channel levels are
- * `warn`, so `traces.<channel>(subject).assert?.(...)` evaluates unless a channel is
- * explicitly muted or raised to `error`.
+ * that must fire regardless of level). The default channel level is
+ * dev/prod-dependent (`debug` in dev, `error` in prod — see
+ * `resolveDefaultTraceLevel`), so `traces.<channel>(subject).assert?.(...)`
+ * evaluates unless a channel is explicitly muted or raised to `error`.
  */
 export const traceVerbs = ['log', 'debug', 'warn', 'assert', 'error'] as const
 export type TraceVerb = (typeof traceVerbs)[number]

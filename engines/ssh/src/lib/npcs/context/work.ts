@@ -1,6 +1,7 @@
 import { construction, waitForIncomingGoodsPollSeconds } from 'engine-rules'
 import { atomic } from 'mutts'
 import { isTileCoord } from 'ssh/board/board'
+import { Alveolus } from 'ssh/board/content/alveolus'
 import {
 	harvestMaturePlantedTree,
 	hasMaturePlantedTree,
@@ -50,7 +51,15 @@ import { type AxialCoord, axial } from 'ssh/utils'
 import { toAxialCoord } from 'ssh/utils/position'
 import { epsilon } from 'ssh/utils/varied'
 import { subject } from '../scripts'
-import { AEvolutionStep, DurationStep, MoveToStep, MultiMoveStep, type TextKey } from '../steps'
+import type { GameObject } from 'ssh/game/object'
+import {
+	AEvolutionStep,
+	DurationStep,
+	MoveToStep,
+	MultiMoveStep,
+	type StepActionObject,
+	type TextKey,
+} from '../steps'
 import type { WorkPlan } from '.'
 import { getConveyDuration, getConveyVisualMovements, rebindConveyMovementRows } from './convey'
 import { cleanupFailedConveyMovement, type FailedConveyMovementData } from './convey-cleanup'
@@ -77,10 +86,16 @@ interface MovementData {
 	sourceFulfilled?: boolean
 }
 
-function waitStep() {
-	return new DurationStep(waitForIncomingGoodsPollSeconds, 'idle', 'waitForIncomingGoods', {
-		key: 'waitForIncomingGoods',
-	})
+function waitStep(actionTarget?: GameObject) {
+	return new DurationStep(
+		waitForIncomingGoodsPollSeconds,
+		'idle',
+		'waitForIncomingGoods',
+		{
+			key: 'waitForIncomingGoods',
+		},
+		actionTarget
+	)
 }
 
 function storageTrace(storage: Storage | undefined, goodType: GoodType) {
@@ -127,9 +142,10 @@ class ConstructionDurationStep extends DurationStep {
 	constructor(
 		duration: number,
 		description: string,
-		private readonly onProgress: (evolution: number) => void
+		private readonly onProgress: (evolution: number) => void,
+		actionTarget?: GameObject
 	) {
-		super(duration, 'work', description)
+		super(duration, 'work', description, undefined, actionTarget)
 	}
 
 	override evolve(evolution: number, dt: number): void {
@@ -154,11 +170,15 @@ class TransformProcessStep extends AEvolutionStep {
 	}
 
 	constructor(
-		private readonly alveolus: TransformAlveolus,
+		readonly alveolus: TransformAlveolus,
 		duration: number,
 		private readonly startBuffers: Partial<Record<GoodType, number>>
 	) {
 		super(duration, `transform.${alveolus.name}`)
+	}
+
+	override get actionObjects(): readonly StepActionObject[] {
+		return [{ role: 'goal', object: this.alveolus }]
 	}
 
 	override evolve(evolution: number): void {
@@ -204,9 +224,15 @@ function harvestGiveUp(character: Character, expectedDeposit: string): AEvolutio
 	})
 
 	if (!tileCoord || !alveolus) {
-		return new DurationStep(0.5, 'idle', 'harvest.give-up', {
-			key: 'work.harvest.wait',
-		})
+		return new DurationStep(
+			0.5,
+			'idle',
+			'harvest.give-up',
+			{
+				key: 'work.harvest.wait',
+			},
+			alveolus
+		)
 	}
 	const alveolusCoord = axial.round(toAxialCoord(alveolus.tile.position)!)
 	const from = axial.round(tileCoord)
@@ -227,9 +253,15 @@ function harvestGiveUp(character: Character, expectedDeposit: string): AEvolutio
 	}
 	if (!bestNeighbor) {
 		// Nowhere to step — yield in place as last resort.
-		return new DurationStep(0.5, 'idle', 'harvest.give-up', {
-			key: 'work.harvest.wait',
-		})
+		return new DurationStep(
+			0.5,
+			'idle',
+			'harvest.give-up',
+			{
+				key: 'work.harvest.wait',
+			},
+			alveolus
+		)
 	}
 
 	const targetTile = hex.getTile(bestNeighbor)!
@@ -293,7 +325,8 @@ class WorkFunctions {
 			character.assignedAlveolus!.preparationTime,
 			'work',
 			`prepare.${workPlan.job}`,
-			{ key: 'work.prepare', params: { job: workPlan.job } }
+			{ key: 'work.prepare', params: { job: workPlan.job } },
+			character.assignedAlveolus
 		)
 	}
 
@@ -380,7 +413,7 @@ class WorkFunctions {
 
 	@contract()
 	waitForIncomingGoods() {
-		return waitStep()
+		return waitStep(this[subject].assignedAlveolus)
 	}
 
 	@contract('object')
@@ -509,7 +542,7 @@ class WorkFunctions {
 				incomingGoods: alveolus.incomingGoods,
 			})
 			alveolus.hive?.invalidateConveyPlanning('conveyStep.no-work')
-			return waitStep()
+			return waitStep(alveolus)
 		}
 
 		const hive = alveolus.hive
@@ -670,7 +703,7 @@ class WorkFunctions {
 				character: debugObjectId(character),
 				alveolus: alveolus.name,
 			})
-			return waitStep()
+			return waitStep(alveolus)
 		}
 
 		if (!rebindConveyMovementRows(movementData)) {
@@ -719,6 +752,18 @@ class WorkFunctions {
 				: { key: 'work.convey.cycle' }
 		const visualMovements = getConveyVisualMovements(movementData)
 		const conveyStepRef: { step?: MultiMoveStep } = {}
+		// Widget endpoints: provider/demander alveoli for single-party hops, else
+		// the worker's own alveolus tile (cycle / dock parties have no linkable
+		// alveolus — `VehicleFreightDock` is not a `GameObject`).
+		const firstMovement = movementData[0]!.movement
+		const conveyProvider =
+			movementData.length === 1 && firstMovement.provider instanceof Alveolus
+				? firstMovement.provider
+				: undefined
+		const conveyDemander =
+			movementData.length === 1 && firstMovement.demander instanceof Alveolus
+				? firstMovement.demander
+				: undefined
 		const step = new MultiMoveStep(
 			totalTime,
 			visualMovements,
@@ -731,7 +776,14 @@ class WorkFunctions {
 			},
 			true,
 			true,
-			descriptionKey
+			descriptionKey,
+			conveyProvider || conveyDemander
+				? {
+						provider: conveyProvider,
+						demander: conveyDemander,
+						goodType: movementData[0]!.movement.goodType,
+					}
+				: undefined
 		).addTraceInfo({
 			characterUid: debugObjectId(character),
 			characterName: character.name,
@@ -770,7 +822,7 @@ class WorkFunctions {
 				step.cancel('conveyStep.hop-allocation-failed')
 				for (const row of movementData) cleanupFailedConveyMovement(character, row)
 				movementHive.wakeWanderingWorkersNear(movement.provider, movement.demander)
-				return waitStep()
+				return waitStep(alveolus)
 			}
 			movementHive.noteMovementLifecycle(movement, 'conveyStep.after-step-hop-alloc')
 			movementHive.noteMovementStorageCheckpoint(
@@ -1076,7 +1128,8 @@ class WorkFunctions {
 			this[subject].assignedAlveolus!.workTime,
 			'work',
 			`harvest.${this[subject].assignedAlveolus!.name}`,
-			{ key: 'work.harvest', params: { alveolus: this[subject].assignedAlveolus!.name } }
+			{ key: 'work.harvest', params: { alveolus: this[subject].assignedAlveolus!.name } },
+			this[subject].assignedAlveolus
 		).onFulfilled(() => {
 			const character = this[subject]
 			const { game, tile } = character
@@ -1144,10 +1197,16 @@ class WorkFunctions {
 	plantTreeStep() {
 		const forester = this[subject].assignedAlveolus
 		assert(forester instanceof ForesterAlveolus, 'assignedAlveolus must be a forester')
-		return new DurationStep(forester.workTime, 'work', 'forester.plant-in-zone', {
-			key: 'work.forester',
-			params: { alveolus: forester.name },
-		}).onFulfilled(() => {
+		return new DurationStep(
+			forester.workTime,
+			'work',
+			'forester.plant-in-zone',
+			{
+				key: 'work.forester',
+				params: { alveolus: forester.name },
+			},
+			forester
+		).onFulfilled(() => {
 			forester.plantAtCurrentTile(this[subject])
 		})
 	}
@@ -1165,13 +1224,14 @@ class WorkFunctions {
 			if (result !== undefined) {
 				traces.work({ character: this[subject] }).error?.('[transformStep] Failed to allocate unload output:', result)
 				commitment.cancel('transform.unload.failed')
-				return waitStep()
+				return waitStep(alveolus)
 			}
 			return new DurationStep(
 				transformBoundaryDurationSeconds,
 				'work',
 				`transform.unload.${alveolus.name}.${unloadGood}`,
-				{ key: 'transform.unload', params: { alveolus: alveolus.name, goodType: unloadGood } }
+				{ key: 'transform.unload', params: { alveolus: alveolus.name, goodType: unloadGood } },
+				alveolus
 			)
 				.onFulfilled(() => {
 					commitment.fulfill()
@@ -1189,13 +1249,14 @@ class WorkFunctions {
 			if (result !== undefined) {
 				traces.work({ character: this[subject] }).error?.('[transformStep] Failed to reserve load input:', result)
 				commitment.cancel('transform.load.failed')
-				return waitStep()
+				return waitStep(alveolus)
 			}
 			return new DurationStep(
 				transformBoundaryDurationSeconds,
 				'work',
 				`transform.load.${alveolus.name}.${loadGood}`,
-				{ key: 'transform.load', params: { alveolus: alveolus.name, goodType: loadGood } }
+				{ key: 'transform.load', params: { alveolus: alveolus.name, goodType: loadGood } },
+				alveolus
 			)
 				.onFulfilled(() => {
 					commitment.fulfill()
@@ -1208,7 +1269,7 @@ class WorkFunctions {
 
 		const duration = transformProcessDuration(alveolus)
 		if (duration === undefined) {
-			return waitStep()
+			return waitStep(alveolus)
 		}
 		return new TransformProcessStep(alveolus, duration, { ...alveolus.processBuffers })
 	}
@@ -1237,7 +1298,13 @@ class WorkFunctions {
 			arrangeCommitment.cancel('defragment.arrange.failed')
 			return
 		}
-		return new DurationStep(character.freightTransferTime, 'work', `defragment.${alveolus.name}`)
+		return new DurationStep(
+			character.freightTransferTime,
+			'work',
+			`defragment.${alveolus.name}`,
+			undefined,
+			alveolus
+		)
 			.onFulfilled(() => {
 				takeCommitment.fulfill()
 				arrangeCommitment.fulfill()
@@ -1320,7 +1387,9 @@ class WorkFunctions {
 		return new DurationStep(
 			constructionSite.foundationWorkSeconds,
 			'work',
-			'foundation'
+			'foundation',
+			undefined,
+			character.tile
 		).onFulfilled(() => {
 			for (const [good, qty] of Object.entries(constructionSite.foundationRequiredGoods)) {
 				content.foundationStorage?.removeGood(good as GoodType, qty ?? 0)
@@ -1362,9 +1431,14 @@ class WorkFunctions {
 			}
 			site.constructionSite.phase = 'building'
 			const baselineApplied = site.constructionWorkSecondsApplied
-			const step = new ConstructionDurationStep(remaining, stepDescription, (evolution) => {
-				site.constructionSite.workSecondsApplied = baselineApplied + evolution * remaining
-			})
+			const step = new ConstructionDurationStep(
+				remaining,
+				stepDescription,
+				(evolution) => {
+					site.constructionSite.workSecondsApplied = baselineApplied + evolution * remaining
+				},
+				site.tile
+			)
 			return step
 				.onFulfilled(() => {
 					site.constructionWorkSecondsApplied = totalSeconds
@@ -1390,9 +1464,15 @@ class WorkFunctions {
 			reason: 'site-finalized-during-approach',
 			contentType: content?.constructor?.name,
 		})
-		return new DurationStep(0.5, 'idle', 'construction.re-plan', {
-			key: 'work.construction.wait',
-		})
+		return new DurationStep(
+			0.5,
+			'idle',
+			'construction.re-plan',
+			{
+				key: 'work.construction.wait',
+			},
+			this[subject].tile
+		)
 	}
 
 	/**
@@ -1424,9 +1504,15 @@ class WorkFunctions {
 				tileR: tileCoord?.r,
 				contentType: content?.constructor?.name,
 			})
-			return new DurationStep(0.5, 'idle', 'demolish.re-plan', {
-				key: 'work.demolish.wait',
-			})
+			return new DurationStep(
+				0.5,
+				'idle',
+				'demolish.re-plan',
+				{
+					key: 'work.demolish.wait',
+				},
+				character.tile
+			)
 		}
 
 		traces.work({ character: this[subject] }).log?.('work.demolishStep.start', {
@@ -1436,14 +1522,18 @@ class WorkFunctions {
 			tileR: tileCoord?.r,
 			contentType: content.constructor?.name,
 		})
-		return new DurationStep(construction.demolition.structureTime, 'work', 'demolish').onFulfilled(
-			() => {
-				demolishStructure(character.tile)
-				clearTodo()
-				// A deferred entry on this tile (bulldoze → … → construction) can now build.
-				if (tileCoord) character.game.materializeDeferredEntriesAt(tileCoord)
-			}
-		)
+		return new DurationStep(
+			construction.demolition.structureTime,
+			'work',
+			'demolish',
+			undefined,
+			character.tile
+		).onFulfilled(() => {
+			demolishStructure(character.tile)
+			clearTodo()
+			// A deferred entry on this tile (bulldoze → … → construction) can now build.
+			if (tileCoord) character.game.materializeDeferredEntriesAt(tileCoord)
+		})
 	}
 
 	/**
@@ -1458,9 +1548,15 @@ class WorkFunctions {
 		const job = character.assignedAlveolus?.getJob(character)
 
 		const bail = () =>
-			new DurationStep(0.5, 'idle', 'demolishRoad.re-plan', {
-				key: 'work.demolishRoad.wait',
-			})
+			new DurationStep(
+				0.5,
+				'idle',
+				'demolishRoad.re-plan',
+				{
+					key: 'work.demolishRoad.wait',
+				},
+				character.tile
+			)
 
 		if (job?.job !== 'demolishRoad') {
 			traces.work({ character: this[subject] }).warn?.('work.demolishRoadStep.skip', {
@@ -1493,19 +1589,20 @@ class WorkFunctions {
 			coordQ: coord[0],
 			coordR: coord[1],
 		})
-		return new DurationStep(construction.demolition.roadTime, 'work', 'demolishRoad').onFulfilled(
-			() => {
-				demolishRoadSegment(character.game, coord)
-				// Refund loose goods on the anchor tile (recoverable/re-usable by the economy).
-				if (anchor) {
-					spawnRoadLooseGoods(
-						anchor,
-						roadRefundGoods(roadType, () => character.game.random())
-					)
-				}
-				character.game.projects.removeRoadDemolition(job.project, coord)
+		return new DurationStep(
+			construction.demolition.roadTime,
+			'work',
+			'demolishRoad',
+			undefined,
+			character.tile
+		).onFulfilled(() => {
+			demolishRoadSegment(character.game, coord)
+			// Refund loose goods on the anchor tile (recoverable/re-usable by the economy).
+			if (anchor) {
+				spawnRoadLooseGoods(anchor, roadRefundGoods(roadType, () => character.game.random()))
 			}
-		)
+			character.game.projects.removeRoadDemolition(job.project, coord)
+		})
 	}
 
 	/**
@@ -1520,9 +1617,15 @@ class WorkFunctions {
 		const job = character.assignedAlveolus?.getJob(character)
 
 		const bail = () =>
-			new DurationStep(0.5, 'idle', 'buildRoad.re-plan', {
-				key: 'work.buildRoad.wait',
-			})
+			new DurationStep(
+				0.5,
+				'idle',
+				'buildRoad.re-plan',
+				{
+					key: 'work.buildRoad.wait',
+				},
+				character.tile
+			)
 
 		if (job?.job !== 'buildRoad') {
 			traces.work({ character: this[subject] }).warn?.('work.buildRoadStep.skip', {
@@ -1574,10 +1677,12 @@ class WorkFunctions {
 			coordR: coord[1],
 			roadType: job.roadType,
 		})
-		return new DurationStep(recipe.time, 'work', 'buildRoad').onFulfilled(() => {
-			site.finalize()
-			character.game.projects.removeRoad(job.project, coord)
-		})
+		return new DurationStep(recipe.time, 'work', 'buildRoad', undefined, anchor).onFulfilled(
+			() => {
+				site.finalize()
+				character.game.projects.removeRoad(job.project, coord)
+			}
+		)
 	}
 }
 

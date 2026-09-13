@@ -165,7 +165,23 @@ export function withScripted<T extends abstract new (...args: any[]) => GameObje
 			const loopCount: any[] = []
 			while (this.runningScripts.length && !this.stepExecutor) {
 				const executingName = this.runningScript.name
-				const { type, value } = this.makeRun()
+				let runResult: { type: string; value: unknown }
+				try {
+					runResult = this.makeRun() as { type: string; value: unknown }
+				} catch (error) {
+					// A script execution error (e.g. `error "No path to vehicleOffload
+					// pickup tile"`) is a recoverable NPC failure, not a fatal one.
+					// `makeRun` already emitted `script.makeRun.error` for observability;
+					// contain it here so it never escapes into the mutts batch (the game
+					// tick runs inside an effect — an escaping error breaks the reactive
+					// system and every downstream write throws `ReactiveError: broken`).
+					// Mirror the high-loop-count throttle path: drop the failing scripts
+					// and recover with a ponder step.
+					this.runningScripts = []
+					this.stepExecutor = new PonderingStep(this as any, 0.25)
+					return
+				}
+				const { type, value } = runResult
 				loopCount.push({ name: executingName, type, value })
 				if (loopCount.length > 50) {
 					// A script spinning without yielding a step is a real bug (infinite

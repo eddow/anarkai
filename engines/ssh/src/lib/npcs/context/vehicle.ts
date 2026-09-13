@@ -310,7 +310,13 @@ class VehicleFunctions {
 			lineId: debugObjectId(jobPlan.line),
 			stopIndex: jobPlan.stopIndex,
 		})
-		return new DurationStep(character.freightTransferTime * 0.25, 'work', 'vehicleBeginService')
+		return new DurationStep(
+			character.freightTransferTime * 0.25,
+			'work',
+			'vehicleBeginService',
+			undefined,
+			vehicle
+		)
 	}
 
 	/**
@@ -448,7 +454,9 @@ class VehicleFunctions {
 			const dockStep = new DurationStep(
 				character.freightTransferTime * 0.25,
 				'work',
-				'vehicleHop.dock'
+				'vehicleHop.dock',
+				undefined,
+				vehicle
 			).onFulfilled(() => {
 				disembarkOperatorLeavingDockedVehicleInService(character, vehicle)
 				assertVehicleOperationConsistency(vehicle, character)
@@ -481,7 +489,9 @@ class VehicleFunctions {
 		const zoneReachStep = new DurationStep(
 			character.freightTransferTime * 0.25,
 			'work',
-			'vehicleHop.zoneReach'
+			'vehicleHop.zoneReach',
+			undefined,
+			vehicle
 		)
 		sink.log?.('vehicleHopDockStep: returning zoneReach DurationStep', {
 			characterUid: debugObjectId(character) ?? '',
@@ -681,10 +691,14 @@ class VehicleFunctions {
 			characterUid: debugObjectId(character) ?? '',
 			goodType: jobPlan.goodType,
 		})
-		const action = character.scriptsContext.inventory.planGrabLoose(
-			jobPlan.goodType,
-			character.tile
-		)
+		// Prefer the claim bound in `plan.begin`: it has been held for the whole drive, so the unit is
+		// still ours. Falling back to `planGrabLoose` covers plans that reached here unbound (e.g. a
+		// pick that went stale before `begin`, or a direct/scripted call) and scavenges a replacement.
+		const boundPickupPlan = jobPlan.zoneLoadPickupPlan
+		const action =
+			boundPickupPlan && !boundPickupPlan.commitment?.ended
+				? boundPickupPlan
+				: character.scriptsContext.inventory.planGrabLoose(jobPlan.goodType, character.tile)
 		const result = character.scriptsContext.inventory.effectuate(action)
 		// `EffectuateResult.finished` runs only on successful completion, not on cancel.
 		result.onFulfilled(() => {

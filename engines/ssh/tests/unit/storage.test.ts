@@ -112,6 +112,7 @@ describe.each([
 			expect(result).toBeUndefined()
 			expect(storage.allocatedSlots).toBe(true)
 			expect(storage.virtualGoodsCount).toBe(5)
+			commitment.cancel('test.cleanup')
 		})
 
 		it('should fulfill allocation correctly', () => {
@@ -162,6 +163,7 @@ describe.each([
 			const commitment = new Commitment('test')
 			const result = storage.allocate({ wood: 1 }, commitment)
 			expect(typeof result).toBe('string')
+			commitment.cancel('test.cleanup')
 		})
 
 		it('should not let addGood consume allocated room', () => {
@@ -195,6 +197,7 @@ describe.each([
 			expect(storage.available('wood')).toBe(7)
 			expect(storage.stock).toEqual({ wood: 10, stone: 5 })
 			expect(storage.virtualGoodsCount).toBe(3)
+			commitment.cancel('test.cleanup')
 		})
 
 		it('should fulfill reservation correctly', () => {
@@ -244,6 +247,7 @@ describe.each([
 			const commitment = new Commitment('test')
 			const result = storage.reserve({ wood: 1 }, commitment)
 			expect(typeof result).toBe('string')
+			commitment.cancel('test.cleanup')
 		})
 
 		it('should not allow double-reservation of same goods', () => {
@@ -318,11 +322,13 @@ describe.each([
 			const allocResult1 = storage.allocate({ wood: 5 }, allocCommitment1)
 			if (allocResult1 === undefined) {
 				allocCommitment1.fulfill()
+			} else {
+				allocCommitment1.cancel('test.cleanup')
 			}
 
 			// Reserve some goods
 			const resCommitment1 = new Commitment('reserve1')
-			storage.reserve({ stone: 3 }, resCommitment1)
+			const resResult1 = storage.reserve({ stone: 3 }, resCommitment1)
 			// Add more goods
 			storage.addGood('berries', 10)
 
@@ -331,15 +337,19 @@ describe.each([
 			const allocResult2 = storage.allocate({ berries: 5 }, allocCommitment2)
 			if (allocResult2 === undefined) {
 				allocCommitment2.fulfill()
+			} else {
+				allocCommitment2.cancel('test.cleanup')
 			}
 
 			// Reserve more goods
 			const resCommitment2 = new Commitment('reserve2')
-			storage.reserve({ wood: 2 }, resCommitment2)
+			const resResult2 = storage.reserve({ wood: 2 }, resCommitment2)
 
 			// Fulfill all operations
-			resCommitment1.fulfill()
-			resCommitment2.fulfill()
+			if (resResult1 === undefined) resCommitment1.fulfill()
+			else resCommitment1.cancel('test.cleanup')
+			if (resResult2 === undefined) resCommitment2.fulfill()
+			else resCommitment2.cancel('test.cleanup')
 
 			// Verify final state - both storage types should be consistent
 			expect(storage.stock).toBeDefined()
@@ -372,21 +382,27 @@ describe.each([
 		})
 
 		it('should handle invalid allocations gracefully', () => {
-			const result = storage.allocate({}, new Commitment('test')) // Empty goods
+			const commitment = new Commitment('test')
+			const result = storage.allocate({}, commitment) // Empty goods
 			expect(result).toBe('Empty goods object provided for allocation')
+			commitment.cancel('test.cleanup')
 		})
 
 		it('should handle invalid reservations gracefully', () => {
-			const result = storage.reserve({}, new Commitment('test')) // Empty goods
+			const commitment = new Commitment('test')
+			const result = storage.reserve({}, commitment) // Empty goods
 			expect(result).toBe('Empty goods object provided for reservation')
+			commitment.cancel('test.cleanup')
 		})
 
 		it('should maintain invariants after failed operations', () => {
 			const initialStock = { ...storage.stock }
 
 			// Try operations that should fail (empty goods)
-			const result = storage.allocate({}, new Commitment('test'))
+			const commitment = new Commitment('test')
+			const result = storage.allocate({}, commitment)
 			expect(typeof result).toBe('string')
+			commitment.cancel('test.cleanup')
 
 			// State should be unchanged
 			expect(storage.stock).toEqual(initialStock)
@@ -502,13 +518,17 @@ describe('NoStorage', () => {
 	})
 
 	it('should always fail on allocation', () => {
-		const result = storage.allocate({ wood: 1 }, new Commitment('test'))
+		const commitment = new Commitment('test')
+		const result = storage.allocate({ wood: 1 }, commitment)
 		expect(typeof result).toBe('string')
+		commitment.cancel('test.cleanup')
 	})
 
 	it('should always fail on reservation', () => {
-		const result = storage.reserve({ wood: 1 }, new Commitment('test'))
+		const commitment = new Commitment('test')
+		const result = storage.reserve({ wood: 1 }, commitment)
 		expect(typeof result).toBe('string')
+		commitment.cancel('test.cleanup')
 	})
 
 	it('should never be able to store all goods', () => {

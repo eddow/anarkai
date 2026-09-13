@@ -76,6 +76,8 @@ describe('Alveolus Reactivity', () => {
 		const board = {
 			game,
 			getTileContent: () => null,
+			registerHive: () => {},
+			unregisterHive: () => {},
 		} as any
 
 		const tile = {

@@ -63,7 +63,17 @@
 			"vehicleHop": "Freight line hop",
 			"zoneBrowse": "Zone browse"
 		},
-		"operates": "Operates"
+		"operates": "Operates",
+		"actionObjects": "Objects",
+		"actionObjectsRoles": {
+			"targetHint": "Wanted place",
+			"blockerHint": "Who is in the way",
+			"goalHint": "End goal",
+			"providerHint": "Provider",
+			"demanderHint": "Demander",
+			"sourceHint": "Source",
+			"destinationHint": "Destination"
+		}
 	},
 	"vehicle": {
 		"operator": "Operator",

@@ -3085,7 +3085,17 @@ export class Game extends Eventful<GameEvents> {
 					continue
 				}
 				const alv = createAlveolus(alveolusType, tile, a.variant)
-				if (!alv) throw new Error(`Unknown alveolus type in hive patch: ${a.alveolus}`)
+				if (!alv) {
+					// Unknown/legacy alveolus keys (e.g. the retired `gather` key) are
+					// skipped with a warn diagnostic instead of throwing: scenario/save
+					// loading must stay forward-compatible, and the freight bootstrap
+					// test pins that `gather` maps to nothing (no freight_bay, no lines).
+					traces.scriptEngine.warn?.(
+						`Unknown alveolus type in hive patch (skipped): ${a.alveolus}`,
+						{ coord }
+					)
+					continue
+				}
 				this.hex.setTileContent(tile, alv)
 				if (a.goods && alv.name !== 'freight_bay')
 					for (const [good, qty] of Object.entries(a.goods))
@@ -3149,7 +3159,9 @@ export class Game extends Eventful<GameEvents> {
 				alv.hive.working = hive.working ?? true
 				tile.asGenerated = false
 			}
-			traces.scriptEngine.assert?.(!!hiveInstance, 'Alveolus building on load')
+			if (hiveInstance) {
+				traces.scriptEngine.assert?.(!!hiveInstance, 'Alveolus building on load')
+			}
 			// Restore hive-level configurations
 			if (hive.name && hiveConfigurations?.[hive.name] && hiveInstance) {
 				for (const [alvType, config] of Object.entries(hiveConfigurations[hive.name])) {

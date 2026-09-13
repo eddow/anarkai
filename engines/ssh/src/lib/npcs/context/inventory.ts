@@ -195,7 +195,13 @@ export class InventoryFunctions {
 		if (reserveResult !== undefined) throw new Error(reserveResult)
 
 		const tileCenter = toWorldCoord(character.tile.position)
-		return new DurationStep(amount * character.freightTransferTime, 'convey', `drop.${goodType}`)
+		return new DurationStep(
+			amount * character.freightTransferTime,
+			'convey',
+			`drop.${goodType}`,
+			undefined,
+			character.tile
+		)
 			.onFulfilled(() => {
 				try {
 					// Use the tile as the bucket key but jitter the exact world position inside it so
@@ -345,6 +351,39 @@ export class InventoryFunctions {
 		return planSpecificLoosePickup(this[subject], looseGood, source)
 	}
 
+	/**
+	 * Claim a loose good for a zone-browse load **before** the vehicle travels, so the plan owns the
+	 * unit for the whole drive.
+	 *
+	 * Returns `undefined` — never throws, never warns — when there is nothing to claim: no transport,
+	 * no room for the requested good, or no unclaimed matching unit on the tile. That is the normal
+	 * "the pick went stale between the planner scan and `plan.begin`" case, which callers treat as
+	 * "leave it unbound and let {@link planGrabLoose} fall back at grab time".
+	 *
+	 * Holding the claim across the drive is what makes a mid-drive decay correct: the decay cancels
+	 * this commitment, the owning plan is cancelled, and the vehicle never arrives at an empty tile.
+	 */
+	@contract('GoodType | null', 'Positioned')
+	tryPlanLoosePickup(
+		goodType: GoodType | null | undefined,
+		source: Positioned
+	): PickupPlan | undefined {
+		const character = this[subject]
+		const transport = character.transportStorage
+		if (!transport) return undefined
+		if (goodType && transport.hasRoom(goodType) <= 0) return undefined
+
+		const looseGoods = character.game.hex.looseGoods.getGoodsAt(toAxialCoord(source))
+		const chosenGood = looseGoods.find(
+			(good) =>
+				(goodType ? good.goodType === goodType : transport.hasRoom(good.goodType) > 0) &&
+				good.claimedBy === undefined &&
+				!good.isRemoved
+		)
+		if (!chosenGood) return undefined
+		return planSpecificLoosePickup(character, chosenGood, source)
+	}
+
 	@contract('GoodType | null', 'Positioned')
 	planGrabLoose(
 		goodType: GoodType | null | undefined,
@@ -388,12 +427,15 @@ export class InventoryFunctions {
 		)
 
 		if (matchingLooseGoods.length === 0) {
-			// Loose goods can disappear between zone pick and grab execution (another driver
-			// claims first, decay removes the unit, construction consumes it). The pick→walk
-			// window spans seconds, so with several drivers on one gather line plus finite
-			// half-lives (wood 900s, mushrooms 600s) an occasional miss is normal contention,
-			// not a planner bug: idle 0.1s and replan next tick. Log (not warn) to keep the
-			// unwarn collector clean while preserving the payload for dead-loop debugging.
+			// Loose goods can disappear between the planner's pick and grab execution (another driver
+			// claims first, decay removes the unit, construction consumes it). The pick→walk window
+			// spans seconds, so with several drivers on one gather line plus finite half-lives (wood
+			// 900s, mushrooms 600s) an occasional miss is normal contention, not a planner bug.
+			//
+			// Warn (not log): a zone-browse load claims its unit in `plan.begin` (`tryPlanLoosePickup`)
+			// and a decay of that claim cancels the plan outright, so reaching here with a lost unit is
+			// the expected contention path. Idle 0.1s and replan next tick; the payload is kept for
+			// dead-loop debugging.
 			traces.vehicle(character.operates ?? character).warn?.('planGrabLoose: no matching loose goods (idle)', {
 				characterUid: debugObjectId(character) ?? '',
 				characterName: character.name,
@@ -403,6 +445,7 @@ export class InventoryFunctions {
 				looseGoods: looseGoods.map((good) => ({
 					goodType: good.goodType,
 					available: good.available,
+					claimed: good.claimedBy !== undefined,
 					isRemoved: good.isRemoved,
 				})),
 			})

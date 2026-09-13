@@ -7,6 +7,12 @@ Anarkai is a hex-colony sandbox split into focused workspace packages:
 - `engines/pixi`: Pixi renderer and continuous terrain surface
 - `apps/browser`: the playable browser client built on Sursaut
 
+## Public
+
+https://eeddow.itch.io/anarkai/devlog/1644014/incoming
+
+[[LFS][Rev-Share] Seeking 2D / UI/UX Artist for Logistics & Colony Management Sim](./hire.md)
+
 ## Current State
 
 The repo has moved beyond early experimentation:

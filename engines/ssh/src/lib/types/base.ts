@@ -127,6 +127,12 @@ export const baseGameScope = scope({
 		'vehicleHopStopHandled?': 'boolean',
 		/** Set when a stale approach reaches a vehicle now operated by another worker. */
 		'vehicleApproachAborted?': 'boolean',
+		/**
+		 * `zoneBrowseAction: 'load'` only: the loose-good claim bound in `plan.begin`, **before** the
+		 * drive to the zone target. Holding the claim across the walk is what lets a mid-drive decay
+		 * cancel the plan instead of arriving at an empty tile.
+		 */
+		'zoneLoadPickupPlan?': 'PickupPlan',
 		// Additional fields depend on job type (path, etc.)
 	},
 
@@ -263,6 +269,8 @@ export interface PickupPlan {
 	invariant?: () => boolean
 	/** Commitment managing allocation lifecycle. */
 	commitment?: {
+		/** `true` = fulfilled, `false` = begun, `string` = cancel reason, `undefined` = not begun. */
+		readonly ended?: boolean | string
 		fulfill(): void
 		cancel(reason: string): void
 		onFulfilled(cb: () => void): void
@@ -506,6 +514,11 @@ export function isVehicleBoundJob(job: Job): job is Job & VehicleJob {
 export type LoadOntoVehicleWorkPlan = LoadOntoVehicleStepPayload & {
 	readonly type: 'work'
 	readonly target: TileContent | any
+	/**
+	 * Loose-good pickup claimed in `plan.begin` (see `WorkPlan.zoneLoadPickupPlan`); reused by
+	 * `loadOntoVehicleStep` so the unit stays claimed across the drive.
+	 */
+	zoneLoadPickupPlan?: PickupPlan
 	invariant?: () => boolean
 }
 
@@ -553,6 +566,12 @@ export type WorkPlan =
 			vehicleHopStopHandled?: boolean
 			/** Set when a stale approach reaches a vehicle now operated by another worker. */
 			vehicleApproachAborted?: boolean
+			/**
+			 * `zoneBrowseAction: 'load'` only: the loose-good pickup bound in `plan.begin` (before the
+			 * drive). Held across travel so a mid-drive decay cancels the plan instead of the vehicle
+			 * arriving at an empty tile.
+			 */
+			zoneLoadPickupPlan?: PickupPlan
 	  })
 	| (VehicleOffloadJob & {
 			readonly type: 'work'

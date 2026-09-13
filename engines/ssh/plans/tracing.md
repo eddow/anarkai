@@ -1,9 +1,11 @@
 # Tracing — debug level semantics, watch toggle UI, and subject-aware API
 
-Status: **design / plan only** — nothing implemented yet. The tracing runtime lives in
+Status: **mostly implemented** (2026-09-12) — the tracing runtime lives in
 `engines/ssh/src/lib/dev/{trace,debug,watch,debug-object-id}.ts`; the consumer-facing pieces are in
 `engines/ssh/src/lib/game/object.ts` (`InteractiveLogObject`) and
 `apps/browser/src/widgets/selection-info.tsx` (`Logs` section).
+What remains open below is marked as such; the "Current state" section describes
+what already exists.
 
 This documents three related changes to the tracing system:
 
@@ -26,7 +28,9 @@ evaluating arguments):
 - `assert` → `assert`, `error` enabled; `log`/`warn`/`debug` undefined.
 - `error` → `error` only.
 
-All default channels are `assert` (`traceLevels` in `debug.ts`).
+All default channels are dev/prod-dependent (`resolveDefaultTraceLevel` in
+`debug.ts`: `debug` in dev, `error` in prod via `NODE_ENV`/`import.meta.env`,
+overridable with `SSH_TRACE_DEFAULT`).
 
 ### Subject-aware tracing (`traceFor` / `forSubject`)
 

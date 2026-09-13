@@ -1,8 +1,10 @@
 import { goods as goodsCatalog } from 'engine-rules'
 import { effect } from 'mutts'
 import type { LooseGood } from 'ssh/board/looseGoods'
+import type { Tile } from 'ssh/board/tile'
 import { Commitment, type SerializedCommitment } from 'ssh/commitment'
 import type { Game } from 'ssh/game/game'
+import type { GameObject } from 'ssh/game/object'
 import type { Character } from 'ssh/population/character'
 import type { Storage } from 'ssh/storage'
 import type { GoodType } from 'ssh/types'
@@ -25,6 +27,22 @@ export type TextKeyParams = Readonly<Record<string, string | number | boolean | 
 export interface TextKey {
 	readonly key: string
 	readonly params?: TextKeyParams
+}
+
+/** Role of a game object linked to a step's current activity (character info widget). */
+export type StepActionObjectRole =
+	| 'target'
+	| 'blocker'
+	| 'goal'
+	| 'provider'
+	| 'demander'
+	| 'source'
+	| 'destination'
+
+/** A game object participating in a step, with its semantic role. Engine stays UI-agnostic. */
+export interface StepActionObject {
+	readonly role: StepActionObjectRole
+	readonly object: GameObject
 }
 
 //#region Abstracts
@@ -73,6 +91,15 @@ export abstract class ASingleStep extends Commitment implements Clocked {
 	}
 
 	/**
+	 * Game objects participating in this step, with their semantic role.
+	 * UI layers (character info widget) render these as clickable links.
+	 * Defaults to `[]` — subclasses override to expose their objects.
+	 */
+	get actionObjects(): readonly StepActionObject[] {
+		return []
+	}
+
+	/**
 	 * Called each frame to update the step.
 	 * @deprecated Use progress(ds) + complete() via the Clock instead.
 	 * @returns Time remaining after finishing the step, or undefined if the step is not yet finished
@@ -106,7 +133,8 @@ export abstract class ASingleStep extends Commitment implements Clocked {
 					character,
 					data.to,
 					data.activityType,
-					data.givenDescription
+					data.givenDescription,
+					data.givenDescriptionKey
 				)
 				step.evolution = data.evolution
 				// Bypass readonly check for restoration
@@ -127,13 +155,22 @@ export abstract class ASingleStep extends Commitment implements Clocked {
 					data.duration,
 					movements,
 					data.activityType,
-					data.givenDescription
+					data.givenDescription,
+					undefined,
+					false,
+					false,
+					data.givenDescriptionKey
 				)
 				step.evolution = data.evolution
 				return step
 			}
 			case 'DurationStep': {
-				const step = new DurationStep(data.duration, data.activityType, data.givenDescription)
+				const step = new DurationStep(
+					data.duration,
+					data.activityType,
+					data.givenDescription,
+					data.givenDescriptionKey
+				)
 				step.evolution = data.evolution
 				return step
 			}
@@ -178,8 +215,8 @@ export class QueueStep<Entity extends ScriptedObject> extends ASingleStep {
 	/** Set when this waiter reaches the front of its queue (or is explicitly passed). */
 	passed = false
 	constructor(
-		waiter: Entity,
-		queue: Entity[],
+		readonly waiter: Entity,
+		private readonly queue: Entity[],
 		public target: Positioned
 	) {
 		super('queue')
@@ -198,6 +235,26 @@ export class QueueStep<Entity extends ScriptedObject> extends ASingleStep {
 	pass() {
 		this.passed = true
 		this.fulfill()
+	}
+	/**
+	 * Current front occupant blocking this waiter, or `undefined` when at the
+	 * front (or the queue drained). Reads the live occupancy array so the UI
+	 * always sees the current blocker as the queue evolves.
+	 */
+	get blocker(): Entity | undefined {
+		const front = this.queue[0]
+		return front === undefined || front === this.waiter ? undefined : front
+	}
+	/** Zero-based position in the queue (`0` = front). `-1` when no longer queued. */
+	get queuePosition(): number {
+		return this.queue.indexOf(this.waiter)
+	}
+	override get actionObjects(): readonly StepActionObject[] {
+		const blocker = this.blocker
+		// Occupancy tracks `Character[]` only today, so the blocker is always
+		// a character; `Entity extends ScriptedObject extends GameObject`.
+		if (blocker) return [{ role: 'blocker', object: blocker }]
+		return []
 	}
 	progress(_ds: number): void {
 		// Externally resolved: if already fulfilled, trigger chain exactly once.
@@ -321,6 +378,15 @@ export class MoveToStep extends ALerpStep<Positioned> {
 	) {
 		super(duration, givenDescription ?? 'move-to', who.position, to)
 	}
+	/**
+	 * Destination as a linkable object when it resolves to a board tile.
+	 * `to` is a bare coord (same pattern as `QueueStep.target`); the browser
+	 * resolver turns it into a `Tile` link. Exposed here as a coord so the
+	 * engine stays UI-agnostic and serialization-safe.
+	 */
+	get destinationCoord(): Positioned {
+		return this.to
+	}
 	override tick(dt: number): number | undefined {
 		// @deprecated — use progress(ds) + complete() via Clock instead
 		const before = { ...this.who.position }
@@ -357,6 +423,7 @@ export class MoveToStep extends ALerpStep<Positioned> {
 			from: this.from,
 			activityType: this.type,
 			givenDescription: this.givenDescription,
+			givenDescriptionKey: this.givenDescriptionKey,
 		}
 	}
 }
@@ -381,13 +448,31 @@ export class MultiMoveStep extends AEvolutionStep {
 		private readonly beforeEvolve?: () => void,
 		private readonly deferFirstTick = false,
 		private readonly fulfillBeforeFinalEvolve = false,
-		readonly givenDescriptionKey?: TextKey
+		readonly givenDescriptionKey?: TextKey,
+		/**
+		 * Convey endpoints for the widget: provider/demander alveoli (or docked
+		 * vehicle docks) plus the carried good. Live refs, never serialized —
+		 * same pattern as `DurationStep.actionTarget`.
+		 */
+		readonly conveyParties?: {
+			readonly provider?: GameObject
+			readonly demander?: GameObject
+			readonly goodType?: GoodType
+		}
 	) {
 		super(duration, givenDescription ?? 'multi-move')
 		// Capture the starting positions at construction time
 		for (const movement of this.movements) {
 			movement.from ??= { ...movement.who.position }
 		}
+	}
+	override get actionObjects(): readonly StepActionObject[] {
+		const parties = this.conveyParties
+		if (!parties) return []
+		const out: StepActionObject[] = []
+		if (parties.provider) out.push({ role: 'provider', object: parties.provider })
+		if (parties.demander) out.push({ role: 'demander', object: parties.demander })
+		return out
 	}
 	override tick(dt: number): number | undefined {
 		if (stepEnded(this)) return 0
@@ -456,6 +541,7 @@ export class MultiMoveStep extends AEvolutionStep {
 			})),
 			activityType: this.type,
 			givenDescription: this.givenDescription,
+			givenDescriptionKey: this.givenDescriptionKey,
 		}
 	}
 }
@@ -471,9 +557,18 @@ export class DurationStep extends AEvolutionStep {
 		duration: number,
 		readonly type: Ssh.ActivityType,
 		readonly givenDescription: string,
-		readonly givenDescriptionKey?: TextKey
+		readonly givenDescriptionKey?: TextKey,
+		/**
+		 * Optional game object this step acts on (alveolus / work target / …).
+		 * Stored as a live ref at runtime; serialized as coords/ids by callers
+		 * that need save/load fidelity (see `QueueStep` pattern).
+		 */
+		readonly actionTarget?: GameObject
 	) {
 		super(duration, givenDescription)
+	}
+	override get actionObjects(): readonly StepActionObject[] {
+		return this.actionTarget ? [{ role: 'goal', object: this.actionTarget }] : []
 	}
 	serialize(): SerializedStep {
 		return {
@@ -483,6 +578,8 @@ export class DurationStep extends AEvolutionStep {
 			evolution: this.evolution,
 			activityType: this.type,
 			givenDescription: this.givenDescription,
+			givenDescriptionKey: this.givenDescriptionKey,
+			// `actionTarget` is a live ref — never serialized (re-resolved by callers).
 		}
 	}
 }
@@ -497,7 +594,13 @@ export class WaitForPredicateStep extends ASingleStep {
 	constructor(
 		readonly descriptionText: string,
 		private readonly predicate: () => boolean,
-		readonly descriptionTextKey?: TextKey
+		readonly descriptionTextKey?: TextKey,
+		/**
+		 * Explicit linkable objects for the widget. Predicates close over
+		 * arbitrary state the step cannot introspect, so callers that revive
+		 * this step must pass the objects to display.
+		 */
+		readonly actionObjectsList: readonly StepActionObject[] = []
 	) {
 		super(descriptionText)
 	}
@@ -506,6 +609,9 @@ export class WaitForPredicateStep extends ASingleStep {
 	}
 	override get descriptionKey(): TextKey | undefined {
 		return this.descriptionTextKey ?? super.descriptionKey
+	}
+	override get actionObjects(): readonly StepActionObject[] {
+		return this.actionObjectsList
 	}
 	progress(_ds: number): void {
 		if (!this.passed && this.predicate()) {
@@ -538,6 +644,19 @@ export type EatWorldSource =
 	| { kind: 'storage'; storage: Storage }
 	| { kind: 'personal' }
 
+/**
+ * Tile owning a storage, when the storage belongs to a tile content.
+ * Storages are owned by `TileContent` (alveoli, shells, …) which always know
+ * their tile — scan the character's nearby tiles for the content holding it.
+ * Returns `undefined` for vehicle/character-carry storages (no board tile).
+ */
+function storageTile(storage: Storage, character: Character): Tile | undefined {
+	for (const tile of character.game.hex.tiles) {
+		if (tile.content?.storage === storage) return tile
+	}
+	return undefined
+}
+
 export class EatStep extends AEvolutionStep {
 	get type() {
 		return 'eat' as const
@@ -547,7 +666,7 @@ export class EatStep extends AEvolutionStep {
 	constructor(
 		readonly character: Character,
 		readonly food: GoodType,
-		source: EatWorldSource
+		readonly source: EatWorldSource
 	) {
 		super(activityDurations.eating, 'eat')
 		assert('satiationStrength' in goodsCatalog[food], `Food ${food} has no satiation strength`)
@@ -580,6 +699,25 @@ export class EatStep extends AEvolutionStep {
 		const delta = Math.max(0, evolution - this.lastEvolution)
 		this.lastEvolution = evolution
 		this.character.hunger = needUpdate(this.character.hunger, -1, this.satiationStrength * delta)
+	}
+	/**
+	 * Food source as a linkable object. `personal` carry has no board object,
+	 * so only world sources resolve: loose goods link their tile, storages link
+	 * the storage's tile when the storage belongs to a tile content.
+	 */
+	override get actionObjects(): readonly StepActionObject[] {
+		const source = this.source
+		if (source.kind === 'loose') {
+			const tile = this.character.game.hex.getTile(source.looseGood.position)
+			if (tile) return [{ role: 'source', object: tile }]
+			return []
+		}
+		if (source.kind === 'storage') {
+			const tile = storageTile(source.storage, this.character)
+			if (tile) return [{ role: 'source', object: tile }]
+			return []
+		}
+		return []
 	}
 	serialize(): SerializedStep {
 		return {

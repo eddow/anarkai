@@ -7,6 +7,7 @@ import { freightConstructionDemandTarget } from 'ssh/freight/construction-demand
 import {
 	type FreightLineDefinition,
 	type FreightStop,
+	distributeSegmentAllowsGoodTypeForSegment,
 	findDistributeRouteSegments,
 	findGatherRouteSegments,
 	freightStopAnchorMatchesAlveolus,
@@ -988,14 +989,50 @@ function pickParkingTargetForVehicle(
 	}
 }
 
+/**
+ * Whether a maintenance `loadFromBurden` may take `good` into `vehicle`.
+ *
+ * Zone-browse loads are already line-filtered (`collectZoneLoadMatches`,
+ * `zoneBrowseJobFromTileLooseLoad`); the maintenance path (`pickOffloadForTile`)
+ * historically only checked transport room, so a free wheelbarrow could scoop a
+ * mushroom no line sinks and wedge (real-game `soviet-gather-wedge`: wheelbarrow4
+ * with `{mushrooms: 1}`). Gate on the segment allow-list: served lines when the
+ * vehicle has any, else any line in the game (free pool vehicles must still only
+ * take goods some line can sink). No lines at all → unrestricted.
+ */
+function vehicleMaintenanceLoadAllowsGood(
+	game: Game,
+	vehicle: Vehicle,
+	good: GoodType
+): boolean {
+	const allowsOnLine = (line: FreightLineDefinition): boolean => {
+		for (const segment of findGatherRouteSegments(line)) {
+			if (gatherSegmentAllowsGoodTypeForSegment(line, segment, good)) return true
+		}
+		for (const segment of findDistributeRouteSegments(line)) {
+			if (distributeSegmentAllowsGoodTypeForSegment(line, segment, good)) return true
+		}
+		return false
+	}
+	const served = vehicle.servedLines
+	if (served.length > 0) return served.some(allowsOnLine)
+	const allLines = [...game.freightLines]
+	if (allLines.length === 0) return true
+	return allLines.some(allowsOnLine)
+}
+
 function pickOffloadForTile(
+	game: Game,
 	tile: Tile,
-	storage: Storage
+	storage: Storage,
+	vehicle: Vehicle
 ): { looseGood: LooseGood; urgency: number } | undefined {
 	const available = tile.availableGoods
 	if (available.length === 0) return undefined
 
 	const roomFor = (g: LooseGood) => (storage.hasRoom(g.goodType as GoodType) ?? 0) > 0
+	const lineAllows = (g: LooseGood) =>
+		vehicleMaintenanceLoadAllowsGood(game, vehicle, g.goodType as GoodType)
 
 	if (tile.content instanceof Alveolus) {
 		const content = tile.content
@@ -1003,18 +1040,20 @@ function pickOffloadForTile(
 		if (content.hive.movingGoods.get(coord)?.length) return undefined
 		const looseGood = available.find(
 			(g) =>
-				roomFor(g) && content.goodsRelations[g.goodType as GoodType]?.advertisement !== 'demand'
+				roomFor(g) &&
+				lineAllows(g) &&
+				content.goodsRelations[g.goodType as GoodType]?.advertisement !== 'demand'
 		)
 		if (!looseGood) return undefined
 		return { looseGood, urgency: jobBalance.offload.alveolusBlocked }
 	}
 	if (tile.zone?.type === 'residential') {
-		const looseGood = available.find(roomFor)
+		const looseGood = available.find((g) => roomFor(g) && lineAllows(g))
 		if (!looseGood) return undefined
 		return { looseGood, urgency: jobBalance.offload.residentialTile }
 	}
 	if (tile.content instanceof UnBuiltLand && tile.content.site) {
-		const looseGood = available.find(roomFor)
+		const looseGood = available.find((g) => roomFor(g) && lineAllows(g))
 		if (!looseGood) return undefined
 		return { looseGood, urgency: jobBalance.offload.projectTile }
 	}
@@ -1249,7 +1288,7 @@ function pickLoadUnloadCandidatesForVehicleUncached(
 		const dist = axial.distance(origin, tc)
 		// Reorder: the cheap "is there anything to load here" check first, so the (comparatively)
 		// expensive reachability lookup only runs for tiles that can actually yield a pick.
-		const pick = pickOffloadForTile(tile, vehicle.storage)
+		const pick = pickOffloadForTile(game, tile, vehicle.storage, vehicle)
 		if (!pick) continue
 		if (!canReach(tile)) continue
 		const candidate: LoadCandidate = { kind: 'load', tile, pick }

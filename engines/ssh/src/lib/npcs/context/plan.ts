@@ -111,6 +111,51 @@ function clearVehicleOffloadPickupPlanMirror(plan: WorkPlan, _character: Charact
 	}
 }
 
+/**
+ * Cancels a plan when the loose unit backing it is destroyed by the world (decay / removal).
+ *
+ * A successful pickup also removes the good, so this must **not** key on removal in general: it
+ * keys on the claim ending with a disposal reason. `LooseGoods.removeKnownGood` cancels the claim
+ * *before* unlinking (`loose-decayed` for decay, `loose-good-removed` for an explicit removal), and
+ * the matching `onCancelled` still sees `claimedBy === commitment` at that point — so the reason
+ * tells us why the unit went away. A fulfilled claim (the normal, successful pickup) never reaches
+ * here, and plan-initiated cancels (`work-plan-cancelled`, `vehicle-service-ended`, …) are ignored
+ * to avoid re-entrant cancellation.
+ *
+ * Without this, a unit that decays while the vehicle is still driving is only noticed on arrival:
+ * `planGrabLoose` finds nothing, idles 0.1s, and the planner re-issues the same doomed drive.
+ */
+const looseClaimDisposalReasons = new Set(['loose-decayed', 'loose-good-removed'])
+
+function bindLooseClaimCancellationToPlan(
+	plan: WorkPlan,
+	character: Character,
+	pickupPlan: PickupPlan
+): void {
+	const commitment = pickupPlan.commitment
+	if (!commitment) return
+	commitment.onCancelled(() => {
+		const reason = commitment.ended
+		if (typeof reason !== 'string' || !looseClaimDisposalReasons.has(reason)) return
+		character.cancelPlan(plan)
+	})
+}
+
+/**
+ * Releases a zone-load claim and drops the plan's reference to it.
+ *
+ * The claim must never outlive the plan: `loadOntoVehicleStep` only fulfils it on a successful grab,
+ * so every other ending (approach aborted, run ended by stop advance, plan cancelled, replan) would
+ * otherwise leave the unit claimed and its transport reservation held forever. Cancelling a
+ * resolved commitment is a no-op, so this is safe to call from both `cancel` and `finally`.
+ */
+function clearZoneLoadPickupPlanMirror(plan: WorkPlan, _character: Character): void {
+	const pickupPlan = 'zoneLoadPickupPlan' in plan ? plan.zoneLoadPickupPlan : undefined
+	if (!pickupPlan) return
+	pickupPlan.commitment?.cancel('zone-load-plan-finished')
+	delete (plan as WorkPlan & { zoneLoadPickupPlan?: PickupPlan }).zoneLoadPickupPlan
+}
+
 function getContentFromPosition(hex: HexBoard, position: Positioned) {
 	const coord = toAxialCoord(position)
 	if (!coord) return undefined
@@ -363,6 +408,39 @@ const workPlanHandler: PlanHandler<WorkPlan> = {
 			assignedWorker: character,
 		})
 
+		// Zone-browse **load**: claim the loose unit now, before the vehicle travels.
+		//
+		// The planner's pick is a read-only scan, so without an early claim the unit is only secured
+		// in `loadOntoVehicleStep` — *after* the drive. A unit that decays mid-drive would then be
+		// discovered on arrival (`planGrabLoose` finds nothing), producing a pointless trip. Claiming
+		// here means the decay cancels this commitment, `bindLooseClaimCancellationToPlan` cancels the
+		// plan, and the vehicle never leaves.
+		//
+		// Best-effort: `tryPlanLoosePickup` returns `undefined` (never throws) when the pick went stale
+		// between the planner scan and here — the grab step then falls back to `planGrabLoose`.
+		if (
+			'zoneBrowseAction' in plan &&
+			plan.zoneBrowseAction === 'load' &&
+			plan.goodType &&
+			'targetCoord' in plan &&
+			plan.targetCoord &&
+			'vehicle' in plan &&
+			plan.vehicle
+		) {
+			const targetCoord = toAxialCoord(plan.targetCoord)
+			const pickupTile = targetCoord ? character.game.hex.getTile(targetCoord) : undefined
+			if (pickupTile) {
+				const pickupPlan = character.scriptsContext.inventory.tryPlanLoosePickup(
+					plan.goodType,
+					pickupTile
+				)
+				if (pickupPlan) {
+					plan.zoneLoadPickupPlan = pickupPlan
+					bindLooseClaimCancellationToPlan(plan, character, pickupPlan)
+				}
+			}
+		}
+
 		// Reserve in-transit delivery on construction sites so concurrent wheelbarrows on
 		// the same line cannot double-book the same demand (zone-browse provide).
 		if (
@@ -400,6 +478,10 @@ const workPlanHandler: PlanHandler<WorkPlan> = {
 			}
 			clearVehicleOffloadPickupPlanMirror(plan, character)
 		}
+		if ('zoneLoadPickupPlan' in plan && plan.zoneLoadPickupPlan) {
+			// Releases the loose-good claim and the matching transport reservation.
+			clearZoneLoadPickupPlanMirror(plan, character)
+		}
 		if ('vehicle' in plan) {
 			releaseVehicleFreightWorkOnPlanInterrupt(character)
 			if (character.operates) character.operates = undefined
@@ -412,6 +494,7 @@ const workPlanHandler: PlanHandler<WorkPlan> = {
 			clearVehicleOffloadPickupPlanMirror(plan, character)
 			delete plan.offloadPickupPlan
 		}
+		clearZoneLoadPickupPlanMirror(plan, character)
 		finalizeVehicleFreightWorkPlanOccupancy(plan, character)
 		const shouldPreserveAssignment =
 			(plan as WorkPlan & { preserveAssignment?: boolean }).preserveAssignment &&
