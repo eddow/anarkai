@@ -145,6 +145,7 @@ export class RoadConstructionSite extends TileContent {
 		this.storage = new SpecificStorage(
 			this.constructionSite.requiredGoods as Record<GoodType, number>
 		)
+		this.storage.ownerTile ??= tile
 		this.storage.setPresentationChangeNotifier(() =>
 			this.game.enqueueStoragePresentationChange?.(this.tile)
 		)

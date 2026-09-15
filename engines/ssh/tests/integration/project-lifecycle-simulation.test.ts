@@ -6,7 +6,6 @@ import { RoadConstructionSite } from 'ssh/construction-road'
 import type { GoodType } from 'ssh/types/base'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TestEngine } from '../test-engine'
-
 /**
  * End-to-end project lifecycle: author → commit (instant validation) → construct.
  *
@@ -19,8 +18,11 @@ import { TestEngine } from '../test-engine'
  *   - a demolition of a side pile                    → bulldozed alveolus
  *   - a second side pile demolished + rebuilt        → replaced alveolus
  *
- * Material delivery is preloaded into the shells directly (freight hauling is
- * covered by the dedicated freight-simulation suite); this test drives the
+ * Since d586e75 entries materialize as UnBuiltLand sites (clearing → foundation
+ * → shell), not instant shells: foundation goods (concrete) go into
+ * foundationStorage, and shell goods (wood) are topped up live once the
+ * foundation promotes (shells are born with empty storage; freight hauling is
+ * covered by the dedicated freight-simulation suite). This test drives the
  * project/construction/demolition lifecycle through the ticker with real worker
  * job selection.
  */
@@ -144,9 +146,11 @@ describe('project lifecycle simulation', () => {
 		expect(result.ok).toBe(true)
 		expect(project.stage).toBe('working')
 
-		// Entry A is materialized as a construction shell.
+		// Entry A is materialized as a construction site (UnBuiltLand order:
+		// clearing → foundation → shell), not an instant shell.
 		const entryAShell = engine.game.hex.getTile({ q: ENTRY_A[0], r: ENTRY_A[1] })?.content
-		expect(isConstructionSiteShell(entryAShell)).toBe(true)
+		expect(entryAShell).toBeInstanceOf(UnBuiltLand)
+		expect((entryAShell as UnBuiltLand).site).toBe('build:pile')
 		expect((entryAShell as { project?: unknown }).project).toBe(project)
 
 		// The road becomes a construction site on its anchor tile [2,2].
@@ -159,7 +163,24 @@ describe('project lifecycle simulation', () => {
 		)
 
 		// ── Preload materials (freight is tested separately) ───────────────────
-		injectGoods(entryAShell, { wood: 4 })
+		// UnBuiltLand sites need foundation goods (concrete) in foundationStorage.
+		// Shell goods (wood) must land in the shell storage after the foundation
+		// promotes — the shell is created with empty storage, so top it up live
+		// in onTick (see below).
+		const injectSiteGoods = (content: unknown, goods: Partial<Record<GoodType, number>>) => {
+			if (!(content instanceof UnBuiltLand)) {
+				injectGoods(content, goods)
+				return
+			}
+			for (const [good, qty] of Object.entries(goods)) {
+				const g = good as GoodType
+				const foundationRoom = content.foundationStorage?.hasRoom(g) ?? 0
+				if (foundationRoom > 0) {
+					content.foundationStorage?.addGood(g, Math.min(qty ?? 0, foundationRoom))
+				}
+			}
+		}
+		injectSiteGoods(entryAShell, { concrete: 1 })
 		injectGoods(roadTile?.content, { stone: 1 })
 
 		// ── Spawn workers ──────────────────────────────────────────────────────
@@ -181,6 +202,16 @@ describe('project lifecycle simulation', () => {
 			const content = tileContent(c)
 			return content instanceof Alveolus && content.name === 'pile'
 		}
+		// Shells are born with empty storage; top up any shell on a project tile
+		// so `construct` can finish without freight hauling.
+		const topUpShells = () => {
+			for (const c of [ENTRY_A, SIDE_2]) {
+				const content = tileContent(c)
+				if (isConstructionSiteShell(content)) {
+					injectGoods(content, { wood: 4 })
+				}
+			}
+		}
 
 		await simulateUntil(
 			engine,
@@ -193,13 +224,22 @@ describe('project lifecycle simulation', () => {
 			180,
 			() => {
 				// The replaced entry (SIDE_2) materializes only after its demolition;
-				// deliver its materials the moment its shell appears.
-				if (entryBInjected) return
-				const content = tileContent(SIDE_2)
-				if (isConstructionSiteShell(content) && !(content instanceof Alveolus)) {
-					injectGoods(content, { wood: 4 })
-					entryBInjected = true
+				// deliver its foundation the moment its site appears. Its phase
+				// stays `planned` while burdened by demolition loose goods, so
+				// clear the tile first (workers would convey them away via freight,
+				// which this test bypasses by preloading).
+				if (!entryBInjected) {
+					const content = tileContent(SIDE_2)
+					if (content instanceof UnBuiltLand && content.site) {
+						const tile = engine!.game.hex.getTile({ q: SIDE_2[0], r: SIDE_2[1] })!
+						for (const g of [...tile.board.looseGoods.getGoodsAt(tile.position)]) {
+							g.remove()
+						}
+						injectSiteGoods(content, { concrete: 1 })
+						entryBInjected = true
+					}
 				}
+				topUpShells()
 			}
 		)
 

@@ -25,6 +25,7 @@ import type {
 	TransferPlan,
 	WorkPlan,
 } from 'ssh/types/base'
+import { releaseDwellingHome, tryReserveDwellingHome } from 'ssh/residential/housing-reservations'
 import { gameObjectsModule } from 'ssh/types/game-objects'
 import { axial, type Positioned, toAxialCoord } from 'ssh/utils'
 import { sameRef } from 'ssh/utils/identity'
@@ -531,10 +532,10 @@ const homePlanHandler: PlanHandler<HomePlan> = {
 		let release: () => void
 		if (plan.kind === 'dwelling') {
 			assert(plan.target instanceof BasicDwelling, 'home dwelling plan requires a BasicDwelling')
-			if (!plan.target.tryReserveHome(character)) {
+			if (!tryReserveDwellingHome(plan.target, character)) {
 				throw new Error('Home dwelling is no longer available')
 			}
-			release = () => plan.target.releaseHome(character)
+			release = () => releaseDwellingHome(plan.target, character)
 		} else {
 			const reserved = character.game.hex.zoneManager.tryReserveResidentialAt(
 				character,

@@ -207,25 +207,25 @@ function vehicleHasNoOtherOperator(game: Game, vehicle: Vehicle, character: Char
 	return true
 }
 
+const dockMovementActiveCache = new GenerationCache<boolean>()
+
 function hasActiveVehicleDockMovement(game: Game): boolean {
-	const seen = new Set<unknown>()
-	for (const tile of game.hex.tiles) {
-		const hive =
-			tile.content && 'hive' in tile.content ? (tile.content as Alveolus).hive : undefined
-		if (!hive || seen.has(hive)) continue
-		seen.add(hive)
-		if (
-			hive
-				.collectActiveMovements()
-				.some(
-					(movement) =>
-						isVehicleFreightDock(movement.provider) || isVehicleFreightDock(movement.demander)
-				)
-		) {
-			return true
+	return dockMovementActiveCache.getOrCompute(game, game.candidateVersion, 'dock-movement', () => {
+		// O(hives), not O(board): the previous tile walk only deduped hives.
+		for (const hive of game.hex.listHives()) {
+			if (
+				hive
+					.collectActiveMovements()
+					.some(
+						(movement) =>
+							isVehicleFreightDock(movement.provider) || isVehicleFreightDock(movement.demander)
+					)
+			) {
+				return true
+			}
 		}
-	}
-	return false
+		return false
+	})
 }
 
 function characterCanUseLinkedVehicleHere(character: Character, vehicle: Vehicle): boolean {

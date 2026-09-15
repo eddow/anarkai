@@ -295,6 +295,7 @@ function rulesTestOverrides() {
 			convey: 3,
 			gather: 2.5,
 			harvest: {
+				project: 2,
 				clearing: 2.5,
 				fallbackBase: 0.25,
 				needsBonus: 0.5,
@@ -304,6 +305,9 @@ function rulesTestOverrides() {
 			engineer: {
 				foundation: 3,
 				construct: 2,
+				demolish: 2.5,
+				demolishRoad: 2.5,
+				buildRoad: 2.5,
 			},
 			defragment: 0.9,
 			vehicleApproach: 2,

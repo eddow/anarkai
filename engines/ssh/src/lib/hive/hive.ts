@@ -924,6 +924,7 @@ export class Hive extends AdvertisementManager<FreightMovementParty> implements 
 		}
 	}
 
+	@inert
 	private getPath(
 		from: FreightMovementParty,
 		to: FreightMovementParty,
@@ -969,6 +970,7 @@ export class Hive extends AdvertisementManager<FreightMovementParty> implements 
 		return undefined
 	}
 
+	@inert
 	private getPathDistance(
 		from: FreightMovementParty,
 		to: FreightMovementParty,
@@ -978,6 +980,7 @@ export class Hive extends AdvertisementManager<FreightMovementParty> implements 
 		return path ? path.length : Number.POSITIVE_INFINITY
 	}
 
+	@inert
 	private findNearest<T extends FreightMovementParty>(
 		from: FreightMovementParty,
 		candidates: Set<T>,

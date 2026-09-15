@@ -42,6 +42,32 @@ type ReservationRegistry = WeakMap<ConstructionSiteShell, VehicleReservationMap>
 
 const inTransitRegistry: ReservationRegistry = new WeakMap()
 
+/**
+ * Reverse index: vehicle → shells holding its reservations. `inTransitRegistry`
+ * is keyed shell-first, so cancelling one vehicle's reservations would otherwise
+ * scan every shell on the board (O(board) per `Vehicle.endService`). Maintained
+ * alongside the registry in `reserveInTransit` / cancel / cleanup paths.
+ */
+const inTransitShellsByVehicle = new Map<Vehicle, Set<ConstructionSiteShell>>()
+
+function trackInTransitShell(vehicle: Vehicle, shell: ConstructionSiteShell): void {
+	let shells = inTransitShellsByVehicle.get(vehicle)
+	if (!shells) {
+		shells = new Set()
+		inTransitShellsByVehicle.set(vehicle, shells)
+	}
+	shells.add(shell)
+}
+
+function untrackInTransitShell(vehicle: Vehicle, shell: ConstructionSiteShell): void {
+	const vehicleMap = inTransitRegistry.get(shell)
+	if (vehicleMap?.has(vehicle)) return
+	const shells = inTransitShellsByVehicle.get(vehicle)
+	if (!shells) return
+	shells.delete(shell)
+	if (shells.size === 0) inTransitShellsByVehicle.delete(vehicle)
+}
+
 function ensureVehicleReservations(
 	registry: VehicleReservationMap,
 	vehicle: Vehicle
@@ -118,6 +144,7 @@ export function reserveInTransit(
 	} else {
 		goodMap.set(goodType, { vehicle, goodType, quantity, expiresAtTick })
 	}
+	trackInTransitShell(vehicle, shell)
 	// `effectiveRemainingNeeds` (which feeds the memoized freight stop measures) changes
 	// here, so the work-planning cache must refresh or zone-browse and dock candidates
 	// diverge on the same site (stale route need vs live effective need).
@@ -135,6 +162,7 @@ export function cancelVehicleInTransitReservations(
 	if (!goodMap) return 0
 	const count = goodMap.size
 	vehicleMap.delete(vehicle)
+	untrackInTransitShell(vehicle, shell)
 	shell.tile.game.invalidateWorkPlanning('in-transit.cancel-vehicle')
 	return count
 }
@@ -144,7 +172,10 @@ export function cancelAllInTransitReservations(shell: ConstructionSiteShell): nu
 	const map = inTransitRegistry.get(shell)
 	if (!map) return 0
 	const count = map.size
-	map.clear()
+	for (const vehicle of map.keys()) {
+		map.delete(vehicle)
+		untrackInTransitShell(vehicle, shell)
+	}
 	shell.tile.game.invalidateWorkPlanning('in-transit.cancel-all')
 	return count
 }
@@ -184,7 +215,10 @@ export function cleanupStaleInTransitReservations(
 		const goodMap = vehicleMap.get(res.vehicle)
 		if (goodMap) {
 			goodMap.delete(res.goodType)
-			if (goodMap.size === 0) vehicleMap.delete(res.vehicle)
+			if (goodMap.size === 0) {
+				vehicleMap.delete(res.vehicle)
+				untrackInTransitShell(res.vehicle, shell)
+			}
 		}
 		traces.vehicle(res.vehicle).warn?.('inTransit.stale', {
 			siteUid: debugObjectId(shell) ?? '',
@@ -202,12 +236,27 @@ export function cleanupStaleInTransitReservations(
 /**
  * Cancel all in-transit reservations associated with `vehicle` across all known
  * {@link ConstructionSiteShell} instances reachable from `tiles`.
+ *
+ * Uses the `inTransitShellsByVehicle` reverse index — O(reservations), not
+ * O(board). The `tiles` walk is kept as a fallback for shells the index missed
+ * (e.g. deserialized state), and prunes the index as it goes.
  */
 export function cancelVehicleReservationsOnSites(
 	tiles: Iterable<{ content: unknown }>,
 	vehicle: Vehicle
 ): number {
 	let total = 0
+	const indexed = inTransitShellsByVehicle.get(vehicle)
+	if (indexed) {
+		for (const shell of [...indexed]) {
+			total += cancelVehicleInTransitReservations(shell, vehicle)
+		}
+		if (inTransitShellsByVehicle.get(vehicle)?.size) {
+			// Index claims leftovers the per-shell cancel did not clear — fall through to the scan.
+		} else {
+			return total
+		}
+	}
 	for (const tile of tiles) {
 		if (isStandaloneConstructionSiteShell(tile.content)) {
 			total += cancelVehicleInTransitReservations(tile.content, vehicle)

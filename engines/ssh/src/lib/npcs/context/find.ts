@@ -1,5 +1,4 @@
 import { goods as goodsCatalog } from 'engine-rules'
-import { BasicDwelling } from 'ssh/board/content/basic-dwelling'
 import { UnBuiltLand } from 'ssh/board/content/unbuilt-land'
 import type { Tile } from 'ssh/board/tile'
 import { buildAlveolusMarker } from 'ssh/hive/build-marker'
@@ -223,18 +222,36 @@ class FindFunctions {
 				} satisfies HomePlan
 		}
 
-		let bestDwelling: { dwelling: BasicDwelling; coord: AxialCoord; path: AxialCoord[] } | undefined
-		for (const tile of hex.tiles) {
-			const content = tile.content
-			if (!(content instanceof BasicDwelling)) continue
-			if (content.freeHomeSlots <= 0) continue
-			const coord = toAxialCoord(tile.position)
-			if (!coord) continue
+		let bestDwelling: {
+			dwelling: import('ssh/board/content/basic-dwelling').BasicDwelling
+			coord: AxialCoord
+			path: AxialCoord[]
+		} | undefined
+		// O(dwellings), not O(board): nearest-first over the board dwelling index.
+		// Pathfind is still per candidate, but sorted by hex distance so the first
+		// hit is usually the winner — matches the Phase-0 hex-distance ranking.
+		const dwellingCandidates = hex
+			.listDwellings()
+			.filter((dwelling) => dwelling.freeHomeSlots > 0)
+			.map((dwelling) => {
+				const coord = toAxialCoord(dwelling.tile.position)
+				return coord ? { dwelling, coord, dist: axial.distance(start, coord) } : undefined
+			})
+			.filter(
+				(
+					c
+				): c is {
+					dwelling: import('ssh/board/content/basic-dwelling').BasicDwelling
+					coord: AxialCoord
+					dist: number
+				} => !!c
+			)
+			.sort((a, b) => a.dist - b.dist)
+		for (const { dwelling, coord } of dwellingCandidates) {
 			const path = hex.findPathForCharacter(start, coord, character, maxWalkTime, true)
 			if (!path) continue
-			if (!bestDwelling || path.length < bestDwelling.path.length) {
-				bestDwelling = { dwelling: content, coord, path }
-			}
+			bestDwelling = { dwelling, coord, path }
+			break
 		}
 
 		let best: { coord: AxialCoord; path: AxialCoord[] } | undefined

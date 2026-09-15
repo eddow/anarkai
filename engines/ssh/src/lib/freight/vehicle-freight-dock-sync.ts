@@ -51,11 +51,13 @@ export function ensureFreightVehicleDockRegistration(
 /** Registers or clears the hive advertisement endpoint for a docked wheelbarrow at a freight bay. */
 export function syncFreightVehicleDockRegistration(vehicle: Vehicle): void {
 	const bay = freightVehicleDockBay(vehicle)
-	for (const tile of vehicle.game.hex.tiles) {
-		const content = tile.content
-		const hive = content && 'hive' in content ? (content as Alveolus).hive : undefined
+	// O(hives), not O(board): only hives that actually hold a dock registration
+	// for this vehicle need an unregister. The previous full `hex.tiles` sweep
+	// paid a fresh board array alloc plus a per-tile content check on every
+	// dock lifecycle event.
+	for (const hive of vehicle.game.hex.listHives()) {
 		if (bay && hive === bay.hive) continue
-		hive?.unregisterFreightVehicleDock(vehicle)
+		if (hive.freightVehicleDockFor(vehicle)) hive.unregisterFreightVehicleDock(vehicle)
 	}
 	if (!bay) {
 		traces.vehicle(vehicle).log?.('[dock.sync] no dock registration', {

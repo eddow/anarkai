@@ -1,5 +1,5 @@
 import { goods as goodsCatalog, sensingRadius, vehicles as vehicleRules } from 'engine-rules'
-import { inert, reactive, unwrap } from 'mutts'
+import { inert, reactive, unreactive, unwrap } from 'mutts'
 import type { Alveolus } from 'ssh/board/content/alveolus'
 import { BasicDwelling } from 'ssh/board/content/basic-dwelling'
 import type { Tile } from 'ssh/board/tile'
@@ -146,6 +146,12 @@ interface RankedWorkCandidate {
 	score: number
 }
 
+interface PlannedAction {
+	rankedWorkCandidates: RankedWorkCandidate[]
+	bestWorkMatch: { job: ProposedJob; targetTile: Tile; path: AxialCoord[] } | false
+	ranked: Array<{ kind: NextActivityKind; utility: number }>
+}
+
 /**
  * Persisted data model of a character. Object reference {@link CharacterState.operates}
  * is a {@link SerializationRegistry} type, so {@link SerializedCharacter} derives its
@@ -170,6 +176,15 @@ export interface CharacterState {
 /** Serialized character — derived from {@link CharacterState}; references become indexes. */
 export type SerializedCharacter = Serialized<CharacterState>
 
+@unreactive(
+	'rankedWorkCandidatesCache',
+	'committedWork',
+	'workPlannerSnapshotCache',
+	'lastWorkPlannerSnapshot',
+	'lastPlannerSnapshot',
+	'lastPickedActivityKind',
+	'lastIdleReplanVirtualTime'
+)
 @reactive
 export class Character extends withInteractive(withScripted(GameObject)) {
 	readonly triggerLevels = characterTriggerLevels
@@ -1222,16 +1237,19 @@ export class Character extends withInteractive(withScripted(GameObject)) {
 
 	@inert
 	findAction() {
-		releaseAllHomeReservations(this.game, this)
+		const plan = this.planNextAction()
+		return this.commitPlannedAction(plan)
+	}
 
+	/**
+	 * Pure ranking phase of `findAction`: no claims, no script construction, no
+	 * diagnostic writes — only reads plus local computation. Runs fully inert
+	 * (no dependency tracking, no proxy overhead on reads).
+	 */
+	@inert
+	private planNextAction(): PlannedAction {
 		const rankedWorkCandidates = this.rankedWorkCandidatesCached()
 		const bestWorkMatch = this.resolveCommittedJobMatchFrom(rankedWorkCandidates)
-		const workSnapshot = this.buildRankedWorkSnapshotFrom(rankedWorkCandidates, bestWorkMatch)
-		this.workPlannerSnapshotCache = {
-			revision: this.game.workPlanningVersion.versionOf(),
-			snapshot: workSnapshot,
-		}
-		if (workSnapshot) this.lastWorkPlannerSnapshot = workSnapshot
 		const ranked = excludeWanderAfterWanderWhenEmployable(
 			applyActivityHysteresis(
 				computeActivityScores(this, bestWorkMatch),
@@ -1242,6 +1260,24 @@ export class Character extends withInteractive(withScripted(GameObject)) {
 			this,
 			bestWorkMatch
 		)
+		return { rankedWorkCandidates, bestWorkMatch, ranked }
+	}
+
+	/**
+	 * Commit phase of `findAction`: claims, script construction, and diagnostic
+	 * writes. Runs once, outside the inert ranking scope, so reactive writes
+	 * stay fully tracked.
+	 */
+	private commitPlannedAction(plan: PlannedAction): ScriptExecution | ASingleStep | undefined {
+		releaseAllHomeReservations(this.game, this)
+
+		const { rankedWorkCandidates, bestWorkMatch, ranked } = plan
+		const workSnapshot = this.buildRankedWorkSnapshotFrom(rankedWorkCandidates, bestWorkMatch)
+		this.workPlannerSnapshotCache = {
+			revision: this.game.workPlanningVersion.versionOf(),
+			snapshot: workSnapshot,
+		}
+		if (workSnapshot) this.lastWorkPlannerSnapshot = workSnapshot
 		const rankedSnapshot = ranked.map((s) => ({
 			kind: s.kind,
 			utility: Math.round(s.utility * 1000) / 1000,

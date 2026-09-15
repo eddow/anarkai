@@ -382,6 +382,7 @@ const CharacterProperties = (props: CharacterPropertiesProps, scope: any) => {
 				: 0
 		},
 		get plannerSnapshot(): PlannerFindActionSnapshot | undefined {
+			workPlanningPresentationRevision()
 			return props.character?.lastPlannerSnapshot
 		},
 		get workPlannerSnapshot(): RankedWorkPlannerSnapshot | undefined {

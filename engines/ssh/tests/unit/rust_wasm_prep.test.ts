@@ -162,10 +162,12 @@ describe('Rust/WASM preparation seams', () => {
 			} as const
 			const allocationPlan = slottedStorageAllocationPlan(allocationSnapshot, { wood: 3 })
 			if (!allocationPlan.ok) throw new Error(allocationPlan.reason)
-			expect(storage.allocate({ wood: 3 }, new Commitment('test.alloc'))).toBeUndefined()
+			const allocCommitment = new Commitment('test.alloc')
+			expect(storage.allocate({ wood: 3 }, allocCommitment)).toBeUndefined()
 			expect(storage.allocated('wood')).toBe(
 				allocationPlan.entries.reduce((sum, entry) => sum + entry.quantity, 0)
 			)
+			allocCommitment.cancel('test.alloc done')
 
 			const reservationSnapshot = {
 				maxQuantityPerSlot: 5,
@@ -178,11 +180,13 @@ describe('Rust/WASM preparation seams', () => {
 			} as const
 			const reservationPlan = slottedStorageReservationPlan(reservationSnapshot, { wood: 4 })
 			if (!reservationPlan.ok) throw new Error(reservationPlan.reason)
-			expect(storage.reserve({ wood: 4 }, new Commitment('test.reserve'))).toBeUndefined()
+			const reserveCommitment = new Commitment('test.reserve')
+			expect(storage.reserve({ wood: 4 }, reserveCommitment)).toBeUndefined()
 			const reserved = storage
 				.renderedGoods()
 				.slots.reduce((sum, slot) => sum + (slot.goodType === 'wood' ? slot.reserved : 0), 0)
 			expect(reserved).toBe(reservationPlan.entries.reduce((sum, entry) => sum + entry.quantity, 0))
+			reserveCommitment.cancel('test.reserve done')
 		})
 	})
 

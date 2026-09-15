@@ -156,6 +156,7 @@ export abstract class Alveolus extends GcClassed<Ssh.AlveolusDefinition, typeof 
 		super(tile.board.game, `alveolus:${tileCoord.q},${tileCoord.r}`)
 		this.storage = storage
 		this.tile = tile
+		this.storage.ownerTile ??= tile
 		this.storage.setPresentationChangeNotifier((_kind) => {
 			this.game.enqueueStoragePresentationChange?.(this.tile)
 		})

@@ -647,12 +647,17 @@ export type EatWorldSource =
 /**
  * Tile owning a storage, when the storage belongs to a tile content.
  * Storages are owned by `TileContent` (alveoli, shells, …) which always know
- * their tile — scan the character's nearby tiles for the content holding it.
+ * their tile — resolve via the `ownerTile` backlink (O(1)), falling back to a
+ * board scan for storages created before the backlink existed.
  * Returns `undefined` for vehicle/character-carry storages (no board tile).
  */
 function storageTile(storage: Storage, character: Character): Tile | undefined {
+	if (storage.ownerTile && !storage.ownerTile.destroyed) return storage.ownerTile
 	for (const tile of character.game.hex.tiles) {
-		if (tile.content?.storage === storage) return tile
+		if (tile.content?.storage === storage) {
+			storage.ownerTile ??= tile
+			return tile
+		}
 	}
 	return undefined
 }

@@ -1,4 +1,3 @@
-import type { Alveolus } from 'ssh/board/content/alveolus'
 import type {
 	FreightLineDefinition,
 	FreightStop,
@@ -14,9 +13,9 @@ import {
 	gatherSelectableGoodTypes,
 } from 'ssh/freight/freight-line'
 import type { Game } from 'ssh/game/game'
-import type { Hive } from 'ssh/hive'
 import type { Goods, GoodType } from 'ssh/types'
 import type { Positioned } from 'ssh/utils'
+import { GenerationCache } from 'ssh/utils'
 import { toAxialCoord } from 'ssh/utils/position'
 
 export function goodsWith(goods: Goods, other: GoodType, qty: number = 1): Goods {
@@ -40,18 +39,17 @@ export function gatherZoneLoadStopForBay(
 	return undefined
 }
 
+const hiveNeedTypesCache = new GenerationCache<GoodType[]>()
+
 export function aggregateHiveNeedTypes(game: Game): GoodType[] {
-	const out = new Set<GoodType>()
-	const seen = new Set<Hive>()
-	for (const tile of game.hex.tiles) {
-		const content = tile.content as Alveolus | undefined
-		if (!content || !('hive' in content) || !content.hive) continue
-		const hive = content.hive
-		if (seen.has(hive)) continue
-		seen.add(hive)
-		for (const k of Object.keys(hive.needs)) out.add(k as GoodType)
-	}
-	return [...out]
+	return hiveNeedTypesCache.getOrCompute(game, game.candidateVersion, 'needs', () => {
+		// O(hives), not O(board): the previous tile walk only deduped hives.
+		const out = new Set<GoodType>()
+		for (const hive of game.hex.listHives()) {
+			for (const k of Object.keys(hive.needs)) out.add(k as GoodType)
+		}
+		return [...out]
+	})
 }
 
 /**

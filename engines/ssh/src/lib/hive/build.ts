@@ -77,6 +77,7 @@ export class BuildAlveolus extends TileContent {
 		this.constructionQueue = ancestorChain
 		this.constructionStepIndex = activeStep
 		this.storage = new SpecificStorage(goods)
+		this.storage.ownerTile ??= tile
 		this.storage.setPresentationChangeNotifier(() =>
 			this.game.enqueueStoragePresentationChange?.(this.tile)
 		)

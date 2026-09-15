@@ -43,6 +43,7 @@ export class BuildDwelling extends TileContent {
 		this.storage = new SpecificStorage(
 			this.constructionSite.recipe.goods as Record<GoodType, number>
 		)
+		this.storage.ownerTile ??= tile
 		this.storage.setPresentationChangeNotifier(() =>
 			this.game.enqueueStoragePresentationChange(this.tile)
 		)

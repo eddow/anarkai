@@ -12,6 +12,12 @@ export type StoragePlanningChangeKind = StoragePresentationChangeKind
 export type StoragePlanningChangeNotifier = (kind: StoragePlanningChangeKind) => void
 
 export abstract class Storage extends ReactiveBase {
+	/**
+	 * Owning tile content, when this storage belongs to a board tile (alveoli,
+	 * shells, dwellings). Set by the owning `TileContent` at construction.
+	 * Lets `storageTile`-style lookups resolve O(1) instead of scanning the board.
+	 */
+	public ownerTile?: import('ssh/board/tile').Tile
 	private presentationChangeNotifier: StoragePresentationChangeNotifier | undefined
 	private gameplayChangeNotifier: StorageGameplayChangeNotifier | undefined
 	private planningChangeNotifier: StoragePlanningChangeNotifier | undefined

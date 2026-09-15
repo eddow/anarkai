@@ -1,4 +1,4 @@
-import { defer, reactive } from 'mutts'
+import { defer, inert, reactive } from 'mutts'
 import { isConstructionSiteShell } from 'ssh/build-site'
 import { debugObjectId } from 'ssh/dev/debug-object-id'
 import { traces } from 'ssh/dev/debug'
@@ -28,6 +28,7 @@ import { AxialKeyMap } from 'ssh/utils/mem'
 import { AlveolusGate } from './border/alveolus-gate'
 import { TileBorder, type TileBorderContent } from './border/border'
 import { Alveolus } from './content/alveolus'
+import { BasicDwelling } from './content/basic-dwelling'
 import type { TileContent } from './content/content'
 import { UnBuiltLand } from './content/unbuilt-land'
 import { LooseGoods } from './looseGoods'
@@ -53,6 +54,8 @@ export class HexBoard extends GameObject {
 	private readonly pendingHiveRefresh = new Set<Hive>()
 	/** Live hives on this board — the O(hives) index behind `listHives`, maintained at hive create/destroy. */
 	private readonly hives = new Set<Hive>()
+	/** Live dwellings on this board — O(dwellings) index for home search, maintained in `setTileContent`. */
+	private readonly dwellings = new Set<BasicDwelling>()
 	private topologyRefreshScheduled = false
 	readonly looseGoods: LooseGoods
 	readonly zoneManager: ZoneManager
@@ -261,6 +264,9 @@ export class HexBoard extends GameObject {
 			oldContent instanceof UnBuiltLand !== content instanceof UnBuiltLand
 		if (!content) this.contents.delete(axial.key(coord))
 		else this.contents.set(axial.key(coord), content)
+		// Maintain the O(dwellings) home-search index alongside the content map.
+		if (oldContent instanceof BasicDwelling) this.dwellings.delete(oldContent)
+		if (content instanceof BasicDwelling) this.dwellings.add(content)
 		// Any content swap can change `isBlockingSpace` / `effectiveWalkTime`, which are the flood's
 		// first-order inputs. Bump the transit revision so cached reachability is not stale.
 		if (oldContent !== content) this.game.invalidateTransit('content')
@@ -319,6 +325,11 @@ export class HexBoard extends GameObject {
 	/** All live (non-destroyed) hives on this board — O(hives), never a tile walk. */
 	listHives(): Hive[] {
 		return [...this.hives].filter((hive) => !hive.isDestroyed)
+	}
+
+	/** All live dwellings on this board — O(dwellings), never a tile walk. */
+	listDwellings(): BasicDwelling[] {
+		return [...this.dwellings].filter((dwelling) => !dwelling.destroyed)
 	}
 
 	flushHiveTopologyRefresh() {
@@ -437,6 +448,7 @@ export class HexBoard extends GameObject {
 			this.roadTypes.clear()
 			this.occupied.clear()
 			this.hives.clear()
+			this.dwellings.clear()
 			this.looseGoods.goods.clear()
 			this.zoneManager.clear()
 		})
@@ -677,6 +689,7 @@ export class HexBoard extends GameObject {
 		})
 	}
 
+	@inert
 	findPathForCharacter(
 		start: Positioned,
 		goal: Positioned,
@@ -698,6 +711,7 @@ export class HexBoard extends GameObject {
 		)
 	}
 
+	@inert
 	findPath(start: Positioned, goal: Positioned, maxTime: number, punctual: boolean = true) {
 		const goalCoord = toAxialCoord(goal)
 		return findPath(
@@ -713,6 +727,7 @@ export class HexBoard extends GameObject {
 		)
 	}
 
+	@inert
 	findPathForVehicle(
 		start: Positioned,
 		goal: Positioned,
@@ -738,6 +753,7 @@ export class HexBoard extends GameObject {
 		return [startCoord, ...path.filter((coord) => axial.key(coord) !== axial.key(startCoord))]
 	}
 
+	@inert
 	findPathForVehicleServiceBorder(start: Positioned, target: Positioned, maxTime: number) {
 		const targetTile = this.getTile(target)
 		if (!targetTile) return undefined
@@ -781,6 +797,7 @@ export class HexBoard extends GameObject {
 	// field initializer doesn't read `this.game`.
 	private unboundedServicePathCache: Derived<Map<string, AxialCoord[] | null>> | undefined
 
+	@inert
 	findPathForVehicleServiceBorderUnbounded(
 		start: Positioned,
 		target: Positioned
@@ -814,6 +831,7 @@ export class HexBoard extends GameObject {
 		return toAxialCoord((candidates[0] ?? border.tile.a).position)
 	}
 
+	@inert
 	reachableForCharacter(start: Positioned, character: Character, maxTime: number) {
 		return findReachable(
 			(c) => this.getNeighborsForCharacter(c, character),
@@ -822,6 +840,7 @@ export class HexBoard extends GameObject {
 		)
 	}
 
+	@inert
 	reachableForVehicle(start: Positioned, maxTime: number) {
 		return findReachable(
 			(c) => this.getNeighborsForVehicle(c),
@@ -835,6 +854,7 @@ export class HexBoard extends GameObject {
 	 * caller only needs reachability for a small, known set of nearby tiles (e.g. a maintenance
 	 * candidate ring) rather than the full `maxTime` radius.
 	 */
+	@inert
 	reachableForVehicleTargets(start: Positioned, maxTime: number, targets: Iterable<AxialCoord>) {
 		return findReachableTargets(
 			(c) => this.getNeighborsForVehicle(c),
@@ -844,6 +864,7 @@ export class HexBoard extends GameObject {
 		)
 	}
 
+	@inert
 	findNearest(
 		start: Positioned,
 		isGoal: Scoring<true>,
@@ -866,6 +887,7 @@ export class HexBoard extends GameObject {
 		)
 	}
 
+	@inert
 	findNearestForCharacter(
 		start: Positioned,
 		_character: Character,
@@ -889,6 +911,7 @@ export class HexBoard extends GameObject {
 		)
 	}
 
+	@inert
 	findBestForCharacter(
 		start: Positioned,
 		_character: Character,

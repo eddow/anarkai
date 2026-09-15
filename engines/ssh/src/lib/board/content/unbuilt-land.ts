@@ -79,6 +79,7 @@ export class UnBuiltLand extends TileContent {
 					this.constructionSite.foundationRequiredGoods as Record<GoodType, number>
 				)
 			: undefined
+		if (this.foundationStorage) this.foundationStorage.ownerTile ??= this.tile
 		this.foundationStorage?.setPresentationChangeNotifier(() =>
 			this.game.enqueueStoragePresentationChange(this.tile)
 		)
