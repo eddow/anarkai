@@ -1,7 +1,7 @@
 {
 	"$schema": "https://openapi.vercel.sh/vercel.json",
 	"installCommand": "corepack enable && pnpm install",
-	"buildCommand": "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable && . \"$HOME/.cargo/env\" && curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh && pnpm --filter anarkai-core build && pnpm --filter ssh-browser build",
+	"buildCommand": "bash scripts/vercel-build.sh",
 	"outputDirectory": "apps/browser/dist",
 	"framework": "vite",
 	"rewrites": [
