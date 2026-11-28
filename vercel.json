@@ -1,0 +1,22 @@
+{
+	"$schema": "https://openapi.vercel.sh/vercel.json",
+	"installCommand": "corepack enable && pnpm install",
+	"buildCommand": "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable && . \"$HOME/.cargo/env\" && curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh && pnpm --filter anarkai-core build && pnpm --filter ssh-browser build",
+	"outputDirectory": "apps/browser/dist",
+	"framework": "vite",
+	"rewrites": [
+		{
+			"source": "/((?!assets|pixi-assets|rules-assets|vite\\.svg).*)",
+			"destination": "/index.html"
+		}
+	],
+	"headers": [
+		{
+			"source": "/assets/(.*)\\.wasm",
+			"headers": [
+				{ "key": "Content-Type", "value": "application/wasm" },
+				{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+			]
+		}
+	]
+}

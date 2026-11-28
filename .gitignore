@@ -32,3 +32,6 @@ playwright-report
 .aider*
 pure-glyf-icons.d.ts
 /.*
+!.node-version
+!.vercelignore
+!vercel.json

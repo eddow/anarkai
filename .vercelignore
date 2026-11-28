@@ -1,0 +1,6 @@
+sandbox/
+downloads/
+test-results/
+playwright-report/
+*.tsbuildinfo
+.vscode/
